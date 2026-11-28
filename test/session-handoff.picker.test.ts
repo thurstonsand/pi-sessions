@@ -1,12 +1,6 @@
 import path from "node:path";
 import type { KeybindingsManager, Theme } from "@earendil-works/pi-coding-agent";
-import {
-  matchesKey,
-  type Terminal,
-  type TUI,
-  TuiAltScreen,
-  type TuiMouseEvent,
-} from "@earendil-works/pi-tui";
+import { type Terminal, type TUI, TuiAltScreen, type TuiMouseEvent } from "@earendil-works/pi-tui";
 import stripAnsi from "strip-ansi";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SessionReferencePickerComponent } from "../extensions/session-handoff/picker.ts";
@@ -21,7 +15,7 @@ import {
   insertTextChunk,
   openIndexDatabase,
 } from "../extensions/shared/session-index/index.ts";
-import { createTestFilesystem } from "./test-helpers.ts";
+import { createTestFilesystem, createTestKeybindings } from "./test-helpers.ts";
 
 const testFs = createTestFilesystem("pi-sessions-handoff-picker-");
 
@@ -599,7 +593,7 @@ describe("session picker mouse", () => {
     picker.handleMouse(mouse("click", header.indexOf("Current Folder"), 1));
     const lines = picker.render(120);
     expect(lines[1]).toContain("◉ Current Folder");
-    const x = (lines[2] ?? "").indexOf("esc cancel");
+    const x = (lines[2] ?? "").indexOf("ctrl+g cancel");
     picker.handleMouse(mouse("press", x, 2));
     picker.handleMouse(mouse("click", x, 2));
     expect(done).toHaveBeenCalledWith({ kind: "cancel" });
@@ -658,28 +652,7 @@ function createHighlightTheme(): Theme {
 }
 
 function createFakeKeybindings(): KeybindingsManager {
-  return {
-    matches: vi.fn((data: string, action: string) => {
-      switch (action) {
-        case "tui.select.up":
-          return matchesKey(data, "up");
-        case "tui.select.down":
-          return matchesKey(data, "down");
-        case "tui.select.pageUp":
-          return matchesKey(data, "pageUp");
-        case "tui.select.pageDown":
-          return matchesKey(data, "pageDown");
-        case "tui.select.confirm":
-          return matchesKey(data, "enter");
-        case "tui.select.cancel":
-          return matchesKey(data, "escape");
-        case "tui.input.tab":
-          return matchesKey(data, "tab");
-        default:
-          return false;
-      }
-    }),
-  } as unknown as KeybindingsManager;
+  return createTestKeybindings({ "tui.select.cancel": "ctrl+g" });
 }
 
 function createTitleMatchPickerDb(): string {

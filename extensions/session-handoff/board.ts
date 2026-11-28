@@ -1,6 +1,7 @@
 import {
   copyToClipboard,
   type ExtensionCommandContext,
+  type KeybindingsManager,
   type Theme,
   type ThemeColor,
 } from "@earendil-works/pi-coding-agent";
@@ -71,9 +72,10 @@ export async function openHandoffBoard(
   const initial = await load();
 
   await ctx.ui.custom<void>(
-    (tui, theme, _keybindings, done) =>
+    (tui, theme, keybindings, done) =>
       new HandoffBoard(
         theme,
+        keybindings,
         initial,
         {
           refresh: load,
@@ -110,6 +112,7 @@ export class HandoffBoard implements Focusable {
 
   constructor(
     private readonly theme: Theme,
+    private readonly keybindings: KeybindingsManager,
     private snapshot: HandoffBoardSnapshot,
     private readonly actions: HandoffBoardActions,
     private readonly done: (value: undefined) => void,
@@ -121,12 +124,7 @@ export class HandoffBoard implements Focusable {
   invalidate(): void {}
 
   handleInput(data: string): void {
-    if (matchesKey(data, "q")) {
-      this.clearTransientState();
-      this.done(undefined);
-      return;
-    }
-    if (matchesKey(data, "escape")) {
+    if (this.keybindings.matches(data, "tui.select.cancel")) {
       if (this.confirmingStopSessionId) {
         this.confirmingStopSessionId = undefined;
         this.clearStatus();
@@ -137,6 +135,11 @@ export class HandoffBoard implements Focusable {
       this.done(undefined);
       return;
     }
+    if (matchesKey(data, "q")) {
+      this.clearTransientState();
+      this.done(undefined);
+      return;
+    }
     if (this.busy) {
       return;
     }
@@ -144,15 +147,19 @@ export class HandoffBoard implements Focusable {
       this.clearStatus();
       this.requestRender();
     }
-    if (matchesKey(data, "left") || matchesKey(data, "h")) {
+    if (this.keybindings.matches(data, "tui.input.tab") || matchesKey(data, "shift+tab")) {
+      this.setTab(this.tab === "subagents" ? "user-sessions" : "subagents");
+    } else if (this.keybindings.matches(data, "tui.select.up")) {
+      this.moveSelection(-1);
+    } else if (this.keybindings.matches(data, "tui.select.down")) {
+      this.moveSelection(1);
+    } else if (matchesKey(data, "left") || matchesKey(data, "h")) {
       this.setTab("subagents");
     } else if (matchesKey(data, "right") || matchesKey(data, "l")) {
       this.setTab("user-sessions");
-    } else if (matchesKey(data, "tab") || matchesKey(data, "shift+tab")) {
-      this.setTab(this.tab === "subagents" ? "user-sessions" : "subagents");
-    } else if (matchesKey(data, "up") || matchesKey(data, "k")) {
+    } else if (matchesKey(data, "k")) {
       this.moveSelection(-1);
-    } else if (matchesKey(data, "down") || matchesKey(data, "j")) {
+    } else if (matchesKey(data, "j")) {
       this.moveSelection(1);
     } else if (data === "x") {
       this.handleStop();
@@ -451,8 +458,9 @@ export class HandoffBoard implements Focusable {
     }
     if (this.confirmingStopSessionId) {
       const sessionId = this.confirmingStopSessionId;
+      const cancelKeys = this.keybindings.getKeys("tui.select.cancel").join("/");
       const prefix = "Stop “";
-      const suffix = "”?  x confirm  ·  esc cancel";
+      const suffix = `”?  x confirm  ·  ${cancelKeys} cancel`;
       const titleWidth = Math.max(1, width - visibleWidth(prefix) - visibleWidth(suffix));
       const title = truncateToWidth(view.action?.subagent?.title ?? "subagent", titleWidth, "…");
       const question = `${prefix}${title}”?  `;
@@ -465,7 +473,7 @@ export class HandoffBoard implements Focusable {
             run: this.guardAction(view, () => this.handleStop()),
           },
           {
-            key: "esc",
+            key: cancelKeys,
             description: "cancel",
             run: () => {
               if (this.confirmingStopSessionId !== sessionId) return;
@@ -495,8 +503,16 @@ export class HandoffBoard implements Focusable {
 
     const action = view.action;
     const items: LegendItem[] = [
-      ...(!this.snapshot.showUserSessions ? [] : [{ key: "<>", description: "tab" }]),
-      { key: "↑↓", description: "select" },
+      ...(this.snapshot.showUserSessions
+        ? [{ key: this.keybindings.getKeys("tui.input.tab").join("/"), description: "switch tab" }]
+        : []),
+      {
+        key: [
+          ...this.keybindings.getKeys("tui.select.up"),
+          ...this.keybindings.getKeys("tui.select.down"),
+        ].join("/"),
+        description: "select",
+      },
     ];
     if (action?.canStop) {
       items.push({
@@ -520,7 +536,7 @@ export class HandoffBoard implements Focusable {
       });
     }
     items.push({
-      key: "esc",
+      key: this.keybindings.getKeys("tui.select.cancel").join("/"),
       description: "close",
       run: () => {
         this.clearTransientState();

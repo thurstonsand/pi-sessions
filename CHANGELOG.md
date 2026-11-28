@@ -10,6 +10,7 @@
 
 ### Fixed
 
+- The title wizard, handoff panels, session picker, and index panel now follow Pi's configured selection keys. Their hints show the keys Pi will actually accept.
 - In RPC mode, `/title folder` and `/title pi` ask which sessions to retitle before titling any, like the terminal wizard. They used to start retitling at once.
 - A handoff session opened by an RPC host generates its draft and asks to start, edit, or put it in the editor. It used to report "Cancelled" at once and drop the handoff, because RPC mode never shows the loader it waited on.
 - `/handoff` in RPC mode now says that the board needs Pi's terminal UI, instead of asking for interactive mode.

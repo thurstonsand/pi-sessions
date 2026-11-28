@@ -2,15 +2,29 @@ import type { Theme } from "@earendil-works/pi-coding-agent";
 import type { TuiMouseEvent } from "@earendil-works/pi-tui";
 import { describe, expect, it, vi } from "vitest";
 import { HandoffPreviewComponent } from "../extensions/session-handoff/review.ts";
+import { createTestKeybindings } from "./test-helpers.ts";
+
+const keys = createTestKeybindings({
+  "tui.select.confirm": "ctrl+y",
+  "tui.select.cancel": "ctrl+g",
+  "tui.select.down": "ctrl+n",
+});
 
 describe("session handoff review", () => {
   it("accepts the draft automatically when the timer expires", () => {
     const clock = createTestClock();
     const onDone = vi.fn();
-    const preview = new HandoffPreviewComponent("Draft text", createTheme(), vi.fn(), onDone, {
-      timeoutMs: 8_000,
-      clock,
-    });
+    const preview = new HandoffPreviewComponent(
+      "Draft text",
+      createTheme(),
+      keys,
+      vi.fn(),
+      onDone,
+      {
+        timeoutMs: 8_000,
+        clock,
+      },
+    );
 
     clock.advance(8_000);
 
@@ -19,9 +33,16 @@ describe("session handoff review", () => {
   });
 
   it("renders a filled modal with an inner prompt box", () => {
-    const preview = new HandoffPreviewComponent("Draft text", createTheme(), vi.fn(), vi.fn(), {
-      clock: createTestClock(),
-    });
+    const preview = new HandoffPreviewComponent(
+      "Draft text",
+      createTheme(),
+      keys,
+      vi.fn(),
+      vi.fn(),
+      {
+        clock: createTestClock(),
+      },
+    );
 
     const lines = preview.render(60);
 
@@ -31,13 +52,22 @@ describe("session handoff review", () => {
     preview.stop();
   });
 
-  it("accepts immediately when Enter is pressed", () => {
+  it("accepts immediately with the configured confirm key, not Enter", () => {
     const onDone = vi.fn();
-    const preview = new HandoffPreviewComponent("Draft text", createTheme(), vi.fn(), onDone, {
-      clock: createTestClock(),
-    });
+    const preview = new HandoffPreviewComponent(
+      "Draft text",
+      createTheme(),
+      keys,
+      vi.fn(),
+      onDone,
+      {
+        clock: createTestClock(),
+      },
+    );
 
     preview.handleInput("\r");
+    expect(onDone).not.toHaveBeenCalled();
+    preview.handleInput("\u0019");
 
     expect(onDone).toHaveBeenCalledWith("accept");
     preview.stop();
@@ -45,9 +75,16 @@ describe("session handoff review", () => {
 
   it("enters edit mode when e is pressed", () => {
     const onDone = vi.fn();
-    const preview = new HandoffPreviewComponent("Draft text", createTheme(), vi.fn(), onDone, {
-      clock: createTestClock(),
-    });
+    const preview = new HandoffPreviewComponent(
+      "Draft text",
+      createTheme(),
+      keys,
+      vi.fn(),
+      onDone,
+      {
+        clock: createTestClock(),
+      },
+    );
 
     preview.handleInput("e");
 
@@ -55,19 +92,20 @@ describe("session handoff review", () => {
     preview.stop();
   });
 
-  it("stops auto-send when the user scrolls with j/k", () => {
+  it("stops auto-send when the user scrolls with the configured key", () => {
     const clock = createTestClock();
     const onDone = vi.fn();
     const preview = new HandoffPreviewComponent(
       Array.from({ length: 40 }, (_, index) => `Line ${index + 1}`).join("\n"),
       createTheme(),
+      keys,
       vi.fn(),
       onDone,
       { clock },
     );
 
     preview.render(40);
-    preview.handleInput("j");
+    preview.handleInput("\u000e");
     clock.advance(20_000);
 
     expect(onDone).not.toHaveBeenCalled();
@@ -76,13 +114,22 @@ describe("session handoff review", () => {
     preview.stop();
   });
 
-  it("cancels when Escape is pressed", () => {
+  it("cancels with the configured cancel key, not Escape", () => {
     const onDone = vi.fn();
-    const preview = new HandoffPreviewComponent("Draft text", createTheme(), vi.fn(), onDone, {
-      clock: createTestClock(),
-    });
+    const preview = new HandoffPreviewComponent(
+      "Draft text",
+      createTheme(),
+      keys,
+      vi.fn(),
+      onDone,
+      {
+        clock: createTestClock(),
+      },
+    );
 
     preview.handleInput("\u001b");
+    expect(onDone).not.toHaveBeenCalled();
+    preview.handleInput("\u0007");
 
     expect(onDone).toHaveBeenCalledWith("cancel");
     preview.stop();
@@ -151,19 +198,19 @@ describe("handoff review mouse", () => {
     const background = vi.spyOn(theme, "bg");
     const onDone = vi.fn();
     const clock = createTestClock();
-    const preview = new HandoffPreviewComponent("Draft", theme, vi.fn(), onDone, { clock });
+    const preview = new HandoffPreviewComponent("Draft", theme, keys, vi.fn(), onDone, { clock });
     try {
       preview.render(80);
       preview.handleMouse(mouse("press", 3, 3));
       background.mockClear();
       preview.render(80);
-      expect(background).toHaveBeenCalledWith("selectedBg", "Enter: start session");
+      expect(background).toHaveBeenCalledWith("selectedBg", "ctrl+y start session");
       clock.advance(9_000);
       expect(onDone).not.toHaveBeenCalled();
       expect(preview.handleMouse(mouse("release", 3, 3))).toMatchObject({ render: true });
       background.mockClear();
       preview.render(80);
-      expect(background).not.toHaveBeenCalledWith("selectedBg", "Enter: start session");
+      expect(background).not.toHaveBeenCalledWith("selectedBg", "ctrl+y start session");
       preview.handleMouse(mouse("click", 3, 3));
       expect(onDone).toHaveBeenCalledExactlyOnceWith("accept");
     } finally {
@@ -175,7 +222,7 @@ describe("handoff review mouse", () => {
     const theme = createTheme();
     const background = vi.spyOn(theme, "bg");
     const onDone = vi.fn();
-    const preview = new HandoffPreviewComponent("Draft", theme, vi.fn(), onDone, {
+    const preview = new HandoffPreviewComponent("Draft", theme, keys, vi.fn(), onDone, {
       clock: createTestClock(),
     });
     try {
@@ -185,7 +232,7 @@ describe("handoff review mouse", () => {
       preview.handleMouse(mouse("drag", 8, 3));
       background.mockClear();
       preview.render(80);
-      expect(background).not.toHaveBeenCalledWith("selectedBg", "Enter: start session");
+      expect(background).not.toHaveBeenCalledWith("selectedBg", "ctrl+y start session");
       preview.handleMouse(mouse("release", 8, 3));
       preview.handleMouse(mouse("click", 3, 3));
       expect(onDone).not.toHaveBeenCalled();
@@ -194,13 +241,15 @@ describe("handoff review mouse", () => {
     }
   });
   it.each([
-    ["Enter: start session", "accept"],
-    ["Esc: cancel", "cancel"],
-    ["e: edit prompt", "edit"],
+    ["ctrl+y start session", "accept"],
+    ["ctrl+g cancel", "cancel"],
+    ["e edit prompt", "edit"],
   ])("clicks %s only on release", (label, action) => {
     const onDone = vi.fn();
     const clock = createTestClock();
-    const preview = new HandoffPreviewComponent("Draft", createTheme(), vi.fn(), onDone, { clock });
+    const preview = new HandoffPreviewComponent("Draft", createTheme(), keys, vi.fn(), onDone, {
+      clock,
+    });
     const lines = preview.render(80);
     const y = lines.findIndex((line) => line.includes(label));
     const x = lines[y]?.indexOf(label) ?? -1;
@@ -215,12 +264,12 @@ describe("handoff review mouse", () => {
 
   it("retains a pressed hint across resize and consumes it once", () => {
     const onDone = vi.fn();
-    const preview = new HandoffPreviewComponent("Draft", createTheme(), vi.fn(), onDone, {
+    const preview = new HandoffPreviewComponent("Draft", createTheme(), keys, vi.fn(), onDone, {
       clock: createTestClock(),
     });
     preview.render(80);
     preview.handleMouse(mouse("press", 30, 3));
-    expect(preview.render(24).join("\n")).not.toContain("Esc: cancel");
+    expect(preview.render(24).join("\n")).not.toContain("ctrl+g cancel");
     preview.handleMouse(mouse("click", 30, 3));
     preview.handleMouse(mouse("click", 30, 3));
     expect(onDone).toHaveBeenCalledExactlyOnceWith("cancel");
@@ -229,7 +278,7 @@ describe("handoff review mouse", () => {
 
   it("leaves text selection, gaps, directions, hover and clipped hints inert", () => {
     const onDone = vi.fn();
-    const preview = new HandoffPreviewComponent("Draft", createTheme(), vi.fn(), onDone, {
+    const preview = new HandoffPreviewComponent("Draft", createTheme(), keys, vi.fn(), onDone, {
       clock: createTestClock(),
     });
     preview.render(80);
@@ -255,6 +304,7 @@ describe("handoff review mouse", () => {
     const preview = new HandoffPreviewComponent(
       Array.from({ length: 40 }, (_, i) => `Line ${i}`).join("\n"),
       createTheme(),
+      keys,
       vi.fn(),
       onDone,
       { clock },

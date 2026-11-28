@@ -2,6 +2,7 @@ import type { Theme } from "@earendil-works/pi-coding-agent";
 import { type TuiMouseEvent, visibleWidth } from "@earendil-works/pi-tui";
 import { describe, expect, it, vi } from "vitest";
 import { SessionIndexPanel } from "../extensions/session-index/panel.ts";
+import { createTestKeybindings } from "./test-helpers.ts";
 
 const theme = {
   fg: (_: string, text: string) => text,
@@ -30,6 +31,7 @@ function setup() {
   const requestRender = vi.fn();
   const panel = new SessionIndexPanel(
     theme,
+    createTestKeybindings({ "tui.select.cancel": "ctrl+g", "tui.select.confirm": "ctrl+y" }),
     { exists: false, dbPath: "/tmp/index.sqlite" },
     done,
     requestRender,
@@ -39,6 +41,16 @@ function setup() {
 }
 
 describe("session index panel mouse", () => {
+  it.each(["\u0007", "\u0019"])("closes with the configured keys, not Esc or Enter", (key) => {
+    const { panel, done } = setup();
+    expect(panel.render(72).join("\n")).toContain("ctrl+y/ctrl+g close");
+    panel.handleInput("\u001b");
+    panel.handleInput("\r");
+    expect(done).not.toHaveBeenCalled();
+    panel.handleInput(key);
+    expect(done).toHaveBeenCalledExactlyOnceWith(undefined);
+  });
+
   it.each([
     [8, "reindex"],
     [9, undefined],
@@ -109,8 +121,6 @@ describe("session index panel mouse", () => {
   it.each([
     ["R", "reindex"],
     ["r", "reindex"],
-    ["\r", undefined],
-    ["\u001b", undefined],
   ] as const)("preserves keyboard action %s", (key, action) => {
     const { panel, done } = setup();
     panel.handleInput(key);

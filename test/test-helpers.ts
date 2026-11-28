@@ -1,8 +1,17 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, KeybindingsManager } from "@earendil-works/pi-coding-agent";
+import {
+  type KeybindingsConfig,
+  TUI_KEYBINDINGS,
+  KeybindingsManager as TuiKeybindingsManager,
+} from "@earendil-works/pi-tui";
 import { vi } from "vitest";
+
+export function createTestKeybindings(bindings: KeybindingsConfig): KeybindingsManager {
+  return new TuiKeybindingsManager(TUI_KEYBINDINGS, bindings) as KeybindingsManager;
+}
 
 export function createFakeExtensionApi(): ExtensionAPI {
   return {

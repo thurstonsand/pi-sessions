@@ -6,6 +6,7 @@ import type {
 import type { Component, TUI, TuiMouseEvent } from "@earendil-works/pi-tui";
 import { describe, expect, it, vi } from "vitest";
 import { runHandoffTaskWithLoader } from "../extensions/session-handoff/ui.ts";
+import { createTestKeybindings } from "./test-helpers.ts";
 
 function mouse(type: TuiMouseEvent["type"], x: number, y: number): TuiMouseEvent {
   return {
@@ -46,7 +47,7 @@ function setup() {
         panel = factory(
           { requestRender } as unknown as TUI,
           theme,
-          {} as KeybindingsManager,
+          createTestKeybindings({ "tui.select.cancel": "ctrl+g" }),
           resolve,
         );
       }),
@@ -67,11 +68,11 @@ describe("handoff loader mouse", () => {
   it("cancels and aborts the task when the visible hint is clicked", async () => {
     const { panel, signal, result } = setup();
     const lines = panel.render(80);
-    const x = (lines[3] ?? "").indexOf("Esc");
-    expect(x).toBe(8);
+    const x = (lines[3] ?? "").indexOf("ctrl+g");
+    expect(x).toBe(2);
     panel.handleMouse?.(mouse("press", x, 3));
     expect(signal.aborted).toBe(false);
-    expect(panel.render(40)[3]).toContain("Press \u001b[44mEsc to cancel.\u001b[49m");
+    expect(panel.render(40)[3]).toContain("\u001b[44mctrl+g cancel\u001b[49m");
     expect(panel.handleMouse?.(mouse("release", x, 3))).toEqual({ handled: true, render: true });
     expect(panel.render(40).join("\n")).not.toContain("\u001b[44m");
     panel.handleMouse?.(mouse("click", 0, 1));
@@ -85,7 +86,7 @@ describe("handoff loader mouse", () => {
     for (const event of [
       mouse("drag", 8, 3),
       mouse("press", 8, 1),
-      mouse("press", 7, 3),
+      mouse("press", 1, 3),
       mouse("press", 22, 3),
       { ...mouse("press", 8, 3), button: "right" as const },
     ]) {
@@ -109,6 +110,8 @@ describe("handoff loader mouse", () => {
     expect(panel.handleMouse?.(mouse("move", 8, 3))).toBeUndefined();
     expect(signal.aborted).toBe(false);
     panel.handleInput?.("\u001b");
+    expect(signal.aborted).toBe(false);
+    panel.handleInput?.("\u0007");
     await expect(result).resolves.toBeUndefined();
     expect(signal.aborted).toBe(true);
   });

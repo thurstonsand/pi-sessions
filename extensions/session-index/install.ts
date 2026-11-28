@@ -33,8 +33,8 @@ export function installIndex(
       status.recoveryMessage = getIndexRecoveryMessage(indexPath);
       const action = isTuiMode(ctx)
         ? await ctx.ui.custom<SessionIndexAction>(
-            (tui, theme, _keybindings, done) =>
-              new SessionIndexPanel(theme, status, done, () => tui.requestRender()),
+            (tui, theme, keybindings, done) =>
+              new SessionIndexPanel(theme, keybindings, status, done, () => tui.requestRender()),
             {
               overlay: true,
               overlayOptions: {

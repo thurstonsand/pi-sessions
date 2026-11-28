@@ -8,6 +8,7 @@ import {
   loadHandoffBoardSnapshot,
 } from "../extensions/session-handoff/board.ts";
 import type { SubagentRosterEntry } from "../extensions/subagents/roster.ts";
+import { createTestKeybindings } from "./test-helpers.ts";
 
 const now = Date.parse("2026-03-25T12:20:00.000Z");
 const ownerSessionId = "12345678-1234-1234-1234-123456789abc";
@@ -130,7 +131,7 @@ describe("handoff board", () => {
     board.handleInput("h");
     const output = board.render(86).join("\n");
     expect(output).toContain("First worker");
-    expect(output).toContain("<> tab");
+    expect(output).toContain("tab switch tab");
     expect(output).not.toContain("h/j/k/l");
   });
 
@@ -172,7 +173,7 @@ describe("handoff board", () => {
 
     board.handleInput("\u001b[Z");
     expect(board.render(78).join("\n")).toContain("No subagents on the active branch");
-    expect(board.render(78).join("\n")).toContain("<> tab");
+    expect(board.render(78).join("\n")).toContain("tab switch tab");
   });
 
   it("switches tabs and renders user sessions newest first", () => {
@@ -199,7 +200,7 @@ describe("handoff board", () => {
     const done = vi.fn();
     const board = createBoard(snapshot([]), { done });
 
-    expect(board.render(78).join("\n")).toContain("esc close");
+    expect(board.render(78).join("\n")).toContain("ctrl+g close");
     expect(board.render(78).join("\n")).not.toContain("q close");
     board.handleInput("q");
 
@@ -280,7 +281,7 @@ describe("handoff board", () => {
 
     board.handleInput("x");
     expect(stop).not.toHaveBeenCalled();
-    expect(board.render(78).join("\n")).toContain("Stop “Worker”?  x confirm  ·  esc cancel");
+    expect(board.render(78).join("\n")).toContain("Stop “Worker”?  x confirm  ·  ctrl+g cancel");
 
     board.handleInput("x");
     await vi.waitFor(() => expect(stop).toHaveBeenCalledWith("child-1"));
@@ -323,6 +324,8 @@ describe("handoff board", () => {
     board.handleInput("a");
     await vi.waitFor(() => expect(board.render(78).join("\n")).toContain("Observe command copied"));
     board.handleInput("\u001b");
+    expect(done).not.toHaveBeenCalled();
+    board.handleInput("\u0007");
     expect(done).toHaveBeenCalledOnce();
   });
 
@@ -529,7 +532,7 @@ describe("handoff board mouse", () => {
       { x: 5, y: point.y - 1 },
       { x: 5, y: point.y + 2 },
       pointAt(lines, "Details"),
-      pointAt(lines, "<> tab"),
+      pointAt(lines, "tab switch tab"),
     ])
       expect(board.handleMouse(mouse("wheel", outside, { wheelDelta: 1 }))).toBeUndefined();
     expect(board.render(86).find((line) => line.includes("First worker"))).toContain("›");
@@ -544,7 +547,7 @@ describe("handoff board mouse", () => {
   it("overwrites abandoned gestures on inert and non-primary presses", () => {
     const done = vi.fn();
     const board = createBoard(snapshot([]), { done });
-    const close = pointAt(board.render(86), "esc close");
+    const close = pointAt(board.render(86), "ctrl+g close");
     for (const event of [
       mouse("press", { x: 0, y: 0 }),
       mouse("press", close, { button: "right" }),
@@ -555,7 +558,7 @@ describe("handoff board mouse", () => {
       board.handleMouse(mouse("click", close));
     }
     expect(done).not.toHaveBeenCalled();
-    clickAt(board, "esc close");
+    clickAt(board, "ctrl+g close");
     expect(done).toHaveBeenCalledOnce();
   });
 
@@ -564,19 +567,19 @@ describe("handoff board mouse", () => {
     const copy = vi.fn(async () => {});
     const board = createBoard(snapshot([subagent("child", "Worker", "completed")]), { done, copy });
     const lines = board.render(86);
-    const close = pointAt(lines, "esc close");
+    const close = pointAt(lines, "ctrl+g close");
     const tabs = pointAt(lines, "Subagents");
     for (const point of [
       { x: 1, y: 6 },
       { x: 84, y: 6 },
       { x: 10, y: 5 },
       { x: close.x - 1, y: close.y },
-      { x: close.x + 9, y: close.y },
+      { x: close.x + "ctrl+g close".length, y: close.y },
       { x: tabs.x + 9, y: tabs.y },
       { x: tabs.x + 24, y: tabs.y },
       pointAt(lines, "Details"),
-      pointAt(lines, "<> tab"),
-      pointAt(lines, "↑↓ select"),
+      pointAt(lines, "tab switch tab"),
+      pointAt(lines, "up/down select"),
     ]) {
       expect(board.handleMouse(mouse("press", point))).toBeUndefined();
       expect(board.handleMouse(mouse("click", point))).toBeUndefined();
@@ -616,7 +619,7 @@ describe("handoff board mouse", () => {
     clickAt(board, "x stop");
     expect(stop).not.toHaveBeenCalled();
     expect(board.render(86).join("\n")).toContain("x confirm");
-    clickAt(board, "esc cancel");
+    clickAt(board, "ctrl+g cancel");
     expect(board.render(86).join("\n")).toContain("x stop");
     expect(done).not.toHaveBeenCalled();
     clickAt(board, "x stop");
@@ -680,9 +683,9 @@ describe("handoff board mouse", () => {
     const done = vi.fn();
     const board = createBoard(snapshot([subagent("child", "Worker", "busy")]), { done });
     board.handleInput("x");
-    const point = pointAt(board.render(86), "esc cancel");
+    const point = pointAt(board.render(86), "ctrl+g cancel");
     board.handleMouse(mouse("press", point));
-    board.handleInput("\u001b");
+    board.handleInput("\u0007");
     board.render(86);
     board.handleMouse(mouse("click", point));
     expect(done).not.toHaveBeenCalled();
@@ -834,6 +837,7 @@ function createBoard(
 ): HandoffBoard {
   return new HandoffBoard(
     (overrides?.boardTheme ?? theme) as never,
+    createTestKeybindings({ "tui.select.cancel": "ctrl+g" }),
     initial,
     {
       refresh: overrides?.refresh ?? (async () => initial),

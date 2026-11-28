@@ -1,4 +1,4 @@
-import type { Theme } from "@earendil-works/pi-coding-agent";
+import type { KeybindingsManager, Theme } from "@earendil-works/pi-coding-agent";
 import {
   type Focusable,
   matchesKey,
@@ -29,6 +29,7 @@ export class SessionIndexPanel implements Focusable {
 
   constructor(
     private readonly theme: Theme,
+    private readonly keybindings: KeybindingsManager,
     private readonly status: SessionIndexStatus,
     private readonly done: (result: SessionIndexAction) => void,
     requestRender: () => void,
@@ -39,7 +40,10 @@ export class SessionIndexPanel implements Focusable {
   invalidate(): void {}
 
   handleInput(data: string): void {
-    if (matchesKey(data, "escape") || matchesKey(data, "enter")) {
+    if (
+      this.keybindings.matches(data, "tui.select.cancel") ||
+      this.keybindings.matches(data, "tui.select.confirm")
+    ) {
       this.done(undefined);
     } else if (data === "r" || data === "R" || matchesKey(data, "r")) {
       this.done("reindex");
@@ -75,7 +79,13 @@ export class SessionIndexPanel implements Focusable {
     }
     lines.push(this.renderRow(innerWidth, ""));
     this.renderAction(lines, innerWidth, "R", "rebuild from disk", () => this.done("reindex"));
-    this.renderAction(lines, innerWidth, "Enter / Esc", "close", () => this.done(undefined));
+    const closeKeys = new Set([
+      ...this.keybindings.getKeys("tui.select.confirm"),
+      ...this.keybindings.getKeys("tui.select.cancel"),
+    ]);
+    this.renderAction(lines, innerWidth, [...closeKeys].join("/"), "close", () =>
+      this.done(undefined),
+    );
     lines.push(this.theme.fg("border", `╰${"─".repeat(innerWidth)}╯`));
     return lines;
   }

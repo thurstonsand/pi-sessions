@@ -1,8 +1,14 @@
-import type { ExtensionContext, ExtensionUIContext, Theme } from "@earendil-works/pi-coding-agent";
-import type { Component, TuiMouseEvent, TuiMouseEventResult } from "@earendil-works/pi-tui";
+import type {
+  ExtensionContext,
+  ExtensionUIContext,
+  KeybindingsManager,
+  Theme,
+} from "@earendil-works/pi-coding-agent";
 import {
-  Key,
+  type Component,
   matchesKey,
+  type TuiMouseEvent,
+  type TuiMouseEventResult,
   truncateToWidth,
   visibleWidth,
   wrapTextWithAnsi,
@@ -73,6 +79,7 @@ export class HandoffPreviewComponent implements Component {
   public constructor(
     draft: string,
     theme: Theme,
+    private readonly keybindings: KeybindingsManager,
     requestRender: () => void,
     onDone: (action: ReviewAction) => void,
     options: HandoffPreviewOptions = {},
@@ -102,31 +109,29 @@ export class HandoffPreviewComponent implements Component {
   }
 
   public handleInput(data: string): void {
-    if (matchesKey(data, Key.enter)) {
+    if (this.keybindings.matches(data, "tui.select.confirm")) {
       this.finish("accept");
       return;
     }
 
-    if (matchesKey(data, Key.escape)) {
+    if (this.keybindings.matches(data, "tui.select.cancel")) {
       this.finish("cancel");
       return;
     }
 
-    if (matchesKey(data, "e")) {
-      this.finish("edit");
-      return;
-    }
-
-    if (matchesKey(data, "j")) {
+    if (this.keybindings.matches(data, "tui.select.down")) {
       this.disableTimer();
       this.scrollBy(1);
       return;
     }
 
-    if (matchesKey(data, "k")) {
+    if (this.keybindings.matches(data, "tui.select.up")) {
       this.disableTimer();
       this.scrollBy(-1);
+      return;
     }
+
+    if (matchesKey(data, "e")) this.finish("edit");
   }
 
   public handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
@@ -165,14 +170,28 @@ export class HandoffPreviewComponent implements Component {
       this.renderKeymapLine(
         3,
         width,
-        { key: "Enter:", description: "start session", run: () => this.finish("accept") },
-        { key: "Esc:", description: "cancel", run: () => this.finish("cancel") },
+        {
+          key: this.keybindings.getKeys("tui.select.confirm").join("/"),
+          description: "start session",
+          run: () => this.finish("accept"),
+        },
+        {
+          key: this.keybindings.getKeys("tui.select.cancel").join("/"),
+          description: "cancel",
+          run: () => this.finish("cancel"),
+        },
       ),
       this.renderKeymapLine(
         4,
         width,
-        { key: "e:", description: "edit prompt", run: () => this.finish("edit") },
-        { key: "j/k:", description: "scroll" },
+        { key: "e", description: "edit prompt", run: () => this.finish("edit") },
+        {
+          key: [
+            ...this.keybindings.getKeys("tui.select.up"),
+            ...this.keybindings.getKeys("tui.select.down"),
+          ].join("/"),
+          description: "scroll",
+        },
       ),
       "",
       ...promptLines,
@@ -326,8 +345,8 @@ async function selectPreviewAction(ui: ExtensionUIContext, draft: string): Promi
 
 async function runPreviewGate(ui: ExtensionUIContext, draft: string): Promise<ReviewAction> {
   return ui.custom<ReviewAction>(
-    (tui, theme, _keybindings, done) =>
-      new HandoffPreviewComponent(draft, theme, () => tui.requestRender(), done),
+    (tui, theme, keybindings, done) =>
+      new HandoffPreviewComponent(draft, theme, keybindings, () => tui.requestRender(), done),
     {
       overlay: true,
       overlayOptions: {

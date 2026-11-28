@@ -1,6 +1,7 @@
 import type { Component, TuiMouseEvent } from "@earendil-works/pi-tui";
 import { describe, expect, it, vi } from "vitest";
 import { showRetitleWizard } from "../extensions/session-auto-title/wizard.ts";
+import { createTestKeybindings } from "./test-helpers.ts";
 
 vi.mock("../extensions/session-auto-title/retitle.ts", () => ({
   buildRetitleScopeScan: vi.fn(async (_ctx, scope) => ({
@@ -50,7 +51,16 @@ function setup() {
       custom: (
         factory: (tui: unknown, theme: unknown, kb: unknown, done: unknown) => Component,
       ) => {
-        panel = factory({ requestRender: vi.fn() }, theme, {}, done);
+        panel = factory(
+          { requestRender: vi.fn() },
+          theme,
+          createTestKeybindings({
+            "tui.select.confirm": "ctrl+y",
+            "tui.select.cancel": "ctrl+g",
+            "tui.select.down": "ctrl+n",
+          }),
+          done,
+        );
       },
     },
     sessionManager: { getSessionName: () => title },
@@ -109,11 +119,11 @@ describe("retitle wizard mouse", () => {
     expect(waitForIdle).not.toHaveBeenCalled();
   });
 
-  it("does not let a stale Enter gesture confirm the new destructive warning step", async () => {
+  it("does not let a stale confirm gesture confirm the new destructive warning step", async () => {
     const { panel, waitForIdle } = setup();
     click(panel, "Generate titles for all sessions of Pi");
     await Promise.resolve();
-    const { x, y } = find(panel, "Enter");
+    const { x, y } = find(panel, "ctrl+y");
     panel.handleMouse?.(mouse("press", x, y));
     panel.handleInput?.("a");
     expect(panel.render(100).join("\n")).toContain("WARNING");
@@ -122,7 +132,7 @@ describe("retitle wizard mouse", () => {
     panel.render(100);
     panel.handleMouse?.(mouse("click", x, y));
     expect(waitForIdle).not.toHaveBeenCalled();
-    click(panel, "Enter");
+    click(panel, "ctrl+y continue");
     expect(waitForIdle).toHaveBeenCalledOnce();
   });
 
@@ -146,14 +156,14 @@ describe("retitle wizard mouse", () => {
     const { panel, done } = setup();
     click(panel, "Generate titles for all sessions in this folder");
     await Promise.resolve();
-    const { x, y } = find(panel, "Enter");
+    const { x, y } = find(panel, "ctrl+y");
     panel.handleMouse?.(mouse("press", x, y));
     expect(panel.render(100)[y]).toContain(
-      "│ \u001b[44mEnter Generate missing titles (1)\u001b[49m",
+      "│ \u001b[44mctrl+y Generate missing titles (1)\u001b[49m",
     );
     expect(panel.handleMouse?.(mouse("release", x, y))).toEqual({ handled: true, render: true });
     expect(panel.render(100).join("\n")).not.toContain("\u001b[44m");
-    const cancel = find(panel, "Esc");
+    const cancel = find(panel, "ctrl+g");
     panel.handleMouse?.(mouse("click", cancel.x, cancel.y));
     expect(panel.render(100).join("\n")).toContain("No untitled sessions");
     expect(done).not.toHaveBeenCalled();
@@ -163,7 +173,7 @@ describe("retitle wizard mouse", () => {
     const { panel } = setup();
     click(panel, "Generate titles for all sessions in this folder");
     await Promise.resolve();
-    const { x, y } = find(panel, "Enter");
+    const { x, y } = find(panel, "ctrl+y");
     for (const event of [
       mouse("drag", x, y),
       mouse("press", 2, 1),
@@ -186,15 +196,31 @@ describe("retitle wizard mouse", () => {
     const first = setup();
     click(first.panel, "Generate titles for all sessions in this folder");
     await Promise.resolve();
-    click(first.panel, "Enter");
+    click(first.panel, "ctrl+y");
     expect(first.panel.render(100).join("\n")).toContain("No untitled sessions");
-    click(first.panel, "Enter");
+    click(first.panel, "ctrl+y");
     expect(first.done).toHaveBeenCalledWith("success");
     const second = setup();
     click(second.panel, "Generate titles for all sessions of Pi");
     await Promise.resolve();
     click(second.panel, "Regenerate all sessions");
-    click(second.panel, "Esc");
+    click(second.panel, "ctrl+g");
     expect(second.done).toHaveBeenCalledWith("cancelled");
+  });
+
+  it("navigates, confirms and cancels with remapped selection keys", async () => {
+    const { panel, done } = setup();
+    panel.handleInput?.("\u001b");
+    panel.handleInput?.("\u001b[B");
+    panel.handleInput?.("\r");
+    expect(done).not.toHaveBeenCalled();
+    expect(panel.render(100).join("\n")).toContain("› t Regenerate title for this session");
+    panel.handleInput?.("\u000e");
+    expect(panel.render(100).join("\n")).toContain("› f Generate titles");
+    panel.handleInput?.("\u0019");
+    await Promise.resolve();
+    expect(panel.render(100).join("\n")).toContain("In This Folder");
+    panel.handleInput?.("\u0007");
+    expect(done).toHaveBeenCalledExactlyOnceWith("cancelled");
   });
 });

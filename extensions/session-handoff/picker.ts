@@ -280,7 +280,7 @@ export class SessionReferencePickerComponent implements Focusable {
       this.theme,
       [
         {
-          key: "enter",
+          key: this.keybindings.getKeys("tui.select.confirm").join("/"),
           description: "add to prompt",
           run: () => {
             if (selected?.kind === "session") {
@@ -288,8 +288,16 @@ export class SessionReferencePickerComponent implements Focusable {
             }
           },
         },
-        { key: "esc", description: "cancel", run: () => this.finish({ kind: "cancel" }) },
-        { key: "tab", description: "scope", run: () => this.setScope(!this.includeAll) },
+        {
+          key: this.keybindings.getKeys("tui.select.cancel").join("/"),
+          description: "cancel",
+          run: () => this.finish({ kind: "cancel" }),
+        },
+        {
+          key: this.keybindings.getKeys("tui.input.tab").join("/"),
+          description: "scope",
+          run: () => this.setScope(!this.includeAll),
+        },
       ],
       { width: innerWidth, separator: " · ", pressedId: this.legendPointer.pressedId },
     );

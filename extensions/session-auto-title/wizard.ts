@@ -3,10 +3,11 @@ import {
   copyToClipboard,
   type ExtensionAPI,
   type ExtensionCommandContext,
+  type KeybindingsManager,
   type Theme,
 } from "@earendil-works/pi-coding-agent";
 import type { Focusable, TUI, TuiMouseEvent, TuiMouseEventResult } from "@earendil-works/pi-tui";
-import { matchesKey, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { LegendPointer } from "../shared/legend.ts";
 import type { RetitleCommandOutcome, RetitleMode, RetitleScope } from "./command.ts";
 import type { AutoRetitleStatus, SessionAutoTitleController } from "./controller.ts";
@@ -63,10 +64,11 @@ export async function showRetitleWizard(
   options?: RetitleWizardOptions,
 ): Promise<RetitleCommandOutcome> {
   return ctx.ui.custom<RetitleCommandOutcome>(
-    (tui, theme, _keybindings, done) =>
+    (tui, theme, keybindings, done) =>
       new RetitleWizardPanel(
         tui,
         theme,
+        keybindings,
         pi,
         controller,
         ctx,
@@ -107,6 +109,7 @@ class RetitleWizardPanel implements Focusable {
   constructor(
     private readonly tui: TUI,
     private readonly theme: Theme,
+    private readonly keybindings: KeybindingsManager,
     private readonly pi: ExtensionAPI,
     private readonly controller: SessionAutoTitleController,
     private readonly ctx: ExtensionCommandContext,
@@ -130,7 +133,7 @@ class RetitleWizardPanel implements Focusable {
   invalidate(): void {}
 
   handleInput(data: string): void {
-    if (matchesKey(data, "escape")) {
+    if (this.keybindings.matches(data, "tui.select.cancel")) {
       this.done("cancelled");
       return;
     }
@@ -143,12 +146,12 @@ class RetitleWizardPanel implements Focusable {
         this.handleConfirmModeInput(data);
         return;
       case "warning":
-        if (matchesKey(data, "enter")) {
+        if (this.keybindings.matches(data, "tui.select.confirm")) {
           void this.runBulkRetitle(this.step.scan, "all");
         }
         return;
       case "empty":
-        if (matchesKey(data, "enter")) {
+        if (this.keybindings.matches(data, "tui.select.confirm")) {
           this.done("success");
         }
         return;
@@ -195,7 +198,7 @@ class RetitleWizardPanel implements Focusable {
         this.renderConfirmModeStep(lines, innerWidth, this.step.scan);
         break;
       case "warning":
-        this.renderWarningStep(lines, innerWidth, this.step.scan.totalCount);
+        this.renderWarningStep(lines, innerWidth, this.step.scan);
         break;
       case "running":
         this.renderRunningStep(lines, innerWidth, this.step.message);
@@ -208,15 +211,21 @@ class RetitleWizardPanel implements Focusable {
 
   private handleScopeInput(data: string): void {
     const options: RetitleScope[] = ["this", "folder", "global"];
-    if (matchesKey(data, "up") || data === "k") {
+    if (this.keybindings.matches(data, "tui.select.up")) {
       this.selectedIndex = Math.max(0, this.selectedIndex - 1);
       this.requestRender();
       return;
     }
 
-    if (matchesKey(data, "down") || data === "j") {
+    if (this.keybindings.matches(data, "tui.select.down")) {
       this.selectedIndex = Math.min(options.length - 1, this.selectedIndex + 1);
       this.requestRender();
+      return;
+    }
+
+    if (this.keybindings.matches(data, "tui.select.confirm")) {
+      const selected = options[this.selectedIndex];
+      if (selected) this.chooseScope(selected);
       return;
     }
 
@@ -237,40 +246,35 @@ class RetitleWizardPanel implements Focusable {
 
     if (data === "p" || data === "P") {
       void this.scanScope("global");
-      return;
     }
+  }
 
-    if (matchesKey(data, "enter")) {
-      const selected = options[this.selectedIndex];
-      if (selected === "this") {
-        void this.runCurrentSessionRetitle();
-        return;
-      }
-
-      if (selected) {
-        void this.scanScope(selected);
-      }
-    }
+  private chooseScope(scope: RetitleScope): void {
+    if (scope === "this") void this.runCurrentSessionRetitle();
+    else void this.scanScope(scope);
   }
 
   private handleConfirmModeInput(data: string): void {
     // RetitleWizardStep uses anonymous inline members; Extract narrows to the correct variant
     const { scan } = this.step as Extract<RetitleWizardStep, { kind: "confirm-mode" }>;
 
-    if (matchesKey(data, "enter")) {
+    if (this.keybindings.matches(data, "tui.select.confirm")) {
       void this.runBulkRetitle(scan, "backfill");
       return;
     }
 
     if (data === "a" || data === "A") {
-      if (scan.scope === "global") {
-        this.step = { kind: "warning", scan };
-        this.requestRender();
-        return;
-      }
-
-      void this.runBulkRetitle(scan, "all");
+      this.chooseRegenerateAll(scan);
     }
+  }
+
+  private chooseRegenerateAll(scan: RetitleScopeScan): void {
+    if (scan.scope === "global") {
+      this.step = { kind: "warning", scan };
+      this.requestRender();
+      return;
+    }
+    void this.runBulkRetitle(scan, "all");
   }
 
   private async runCurrentSessionRetitle(): Promise<void> {
@@ -356,9 +360,10 @@ class RetitleWizardPanel implements Focusable {
   private renderScopeStep(lines: string[], innerWidth: number): void {
     const autoRetitleStatus = this.controller.getAutoRetitleStatus(this.ctx);
     const failure = this.controller.getLastFailure(this.ctx);
-    const options: Array<{ key: string; suffix: string; selected: boolean }> = [
+    const options = [
       {
         key: "t",
+        scope: "this",
         suffix:
           autoRetitleStatus.mode === "paused_manual"
             ? " Regenerate title for this session (restarts auto-updates)"
@@ -367,15 +372,17 @@ class RetitleWizardPanel implements Focusable {
       },
       {
         key: "f",
+        scope: "folder",
         suffix: " Generate titles for all sessions in this folder",
         selected: this.selectedIndex === 1,
       },
       {
         key: "p",
+        scope: "global",
         suffix: " Generate titles for all sessions of Pi",
         selected: this.selectedIndex === 2,
       },
-    ];
+    ] as const;
 
     lines.push(this.renderHeaderRow(innerWidth, "Session Titles"));
     lines.push(this.renderRow(innerWidth, ""));
@@ -395,10 +402,18 @@ class RetitleWizardPanel implements Focusable {
       const prefix = option.selected ? this.theme.fg("accent", "›") : " ";
       const text = `${this.theme.bold(option.key)}${option.suffix}`;
       const label = option.selected ? this.theme.fg("accent", text) : text;
-      this.pushActionRow(lines, innerWidth, ` ${prefix} ${label}`, option.key, 2, () => {
-        this.selectedIndex = index;
-        this.requestRender();
-      });
+      this.pushActionRow(
+        lines,
+        innerWidth,
+        ` ${prefix} ${label}`,
+        option.key,
+        () => this.chooseScope(option.scope),
+        2,
+        () => {
+          this.selectedIndex = index;
+          this.requestRender();
+        },
+      );
     }
 
     if (failure) {
@@ -408,8 +423,10 @@ class RetitleWizardPanel implements Focusable {
         innerWidth,
         ` ${this.theme.fg("dim", this.theme.bold("y"))}${this.theme.fg("dim", " Copy last auto-title error")}`,
         "y",
+        () => void this.copyLastFailure(),
       );
     }
+    this.pushCancelRow(lines, innerWidth);
   }
 
   private renderScanStep(
@@ -442,41 +459,54 @@ class RetitleWizardPanel implements Focusable {
     lines.push(this.renderRow(innerWidth, ""));
     lines.push(this.renderRow(innerWidth, ` ${message}`));
     lines.push(this.renderRow(innerWidth, ""));
-    this.pushActionRow(lines, innerWidth, ` ${this.theme.fg("dim", "Enter")} close`, "\r");
-    this.pushActionRow(lines, innerWidth, ` ${this.theme.fg("dim", "Esc")} cancel`, "\u001b");
+    this.pushBindingRow(lines, innerWidth, "tui.select.confirm", "close", () =>
+      this.done("success"),
+    );
+    this.pushCancelRow(lines, innerWidth);
   }
 
   private renderConfirmModeStep(lines: string[], innerWidth: number, scan: RetitleScopeScan): void {
     const title = scan.scope === "folder" ? "In This Folder" : "All of Pi";
     lines.push(this.renderRow(innerWidth, ` ${this.theme.bold(this.theme.fg("accent", title))}`));
     lines.push(this.renderRow(innerWidth, ""));
-    this.pushActionRow(
+    this.pushBindingRow(
       lines,
       innerWidth,
-      ` ${this.theme.bold("Enter")} Generate missing titles (${scan.untitledCount})`,
-      "\r",
+      "tui.select.confirm",
+      `Generate missing titles (${scan.untitledCount})`,
+      () => void this.runBulkRetitle(scan, "backfill"),
     );
     this.pushActionRow(
       lines,
       innerWidth,
       ` ${this.theme.bold("a")} Regenerate all sessions, even ones that already have titles (${scan.totalCount})`,
       "a",
+      () => this.chooseRegenerateAll(scan),
     );
-    this.pushActionRow(lines, innerWidth, ` ${this.theme.fg("dim", "Esc")} cancel`, "\u001b");
+    this.pushCancelRow(lines, innerWidth);
   }
 
-  private renderWarningStep(lines: string[], innerWidth: number, sessionCount: number): void {
+  private renderWarningStep(lines: string[], innerWidth: number, scan: RetitleScopeScan): void {
     lines.push(
       this.renderRow(innerWidth, ` ${this.theme.bold(this.theme.fg("error", "WARNING"))}`),
     );
     lines.push(this.renderRow(innerWidth, ""));
     lines.push(
-      this.renderRow(innerWidth, ` This will retitle ${sessionCount} sessions across all of Pi.`),
+      this.renderRow(
+        innerWidth,
+        ` This will retitle ${scan.totalCount} sessions across all of Pi.`,
+      ),
     );
     lines.push(this.renderRow(innerWidth, " This may take some time and may be expensive."));
     lines.push(this.renderRow(innerWidth, ""));
-    this.pushActionRow(lines, innerWidth, ` ${this.theme.fg("accent", "Enter")} continue`, "\r");
-    this.pushActionRow(lines, innerWidth, ` ${this.theme.fg("dim", "Esc")} cancel`, "\u001b");
+    this.pushBindingRow(
+      lines,
+      innerWidth,
+      "tui.select.confirm",
+      "continue",
+      () => void this.runBulkRetitle(scan, "all"),
+    );
+    this.pushCancelRow(lines, innerWidth);
   }
 
   private renderRunningStep(lines: string[], innerWidth: number, message: string): void {
@@ -514,11 +544,30 @@ class RetitleWizardPanel implements Focusable {
     return this.renderRow(innerWidth, `${left}${" ".repeat(gap)}${right}`);
   }
 
+  private pushCancelRow(lines: string[], innerWidth: number): void {
+    this.pushBindingRow(lines, innerWidth, "tui.select.cancel", "cancel", () =>
+      this.done("cancelled"),
+    );
+  }
+
+  private pushBindingRow(
+    lines: string[],
+    innerWidth: number,
+    binding: "tui.select.cancel" | "tui.select.confirm",
+    label: string,
+    run: () => void,
+  ): void {
+    const keys = this.keybindings.getKeys(binding).join("/");
+    const content = keys ? `${this.theme.fg("dim", keys)} ${label}` : label;
+    this.pushActionRow(lines, innerWidth, ` ${content}`, binding, run);
+  }
+
   private pushActionRow(
     lines: string[],
     innerWidth: number,
     content: string,
     key: string,
+    run: () => void,
     start = 1,
     select?: () => void,
   ): void {
@@ -532,7 +581,7 @@ class RetitleWizardPanel implements Focusable {
         end: visibleWidth(content) + 1,
         select,
         run: () => {
-          if (this.step === step) this.handleInput(key);
+          if (this.step === step) run();
         },
       });
     }

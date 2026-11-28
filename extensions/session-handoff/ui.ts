@@ -1,10 +1,5 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import {
-  Key,
-  matchesKey,
-  type TuiMouseEvent,
-  type TuiMouseEventResult,
-} from "@earendil-works/pi-tui";
+import type { TuiMouseEvent, TuiMouseEventResult } from "@earendil-works/pi-tui";
 import { type LegendHit, LegendPointer, layoutLegend, legendHitAt } from "../shared/legend.ts";
 import { isTuiMode } from "../shared/pi-mode.ts";
 import { renderStrongModal } from "./strong-modal.ts";
@@ -28,7 +23,7 @@ export async function runHandoffTaskWithLoader<T>(
   let taskError: unknown;
 
   const result = await ctx.ui.custom<T | undefined>(
-    (tui, theme, _keybindings, done) => {
+    (tui, theme, keybindings, done) => {
       const abortController = new AbortController();
       let cancelHits: LegendHit[] = [];
       const pointer = new LegendPointer(() => tui.requestRender());
@@ -51,16 +46,18 @@ export async function runHandoffTaskWithLoader<T>(
         render(width: number): string[] {
           const legend = layoutLegend(
             theme,
-            [{ key: "Esc", description: "to cancel.", run: cancel }],
-            { width: Math.max(20, width - 4) - 6, pressedId: pointer.pressedId },
+            [
+              {
+                key: keybindings.getKeys("tui.select.cancel").join("/"),
+                description: "cancel",
+                run: cancel,
+              },
+            ],
+            { width: Math.max(20, width - 4), pressedId: pointer.pressedId },
           );
           cancelHits = legend.hits;
           return renderStrongModal(
-            [
-              theme.fg("accent", theme.bold(label)),
-              "",
-              `${theme.fg("muted", "Press ")}${legend.text}`,
-            ],
+            [theme.fg("accent", theme.bold(label)), "", legend.text],
             width,
             theme,
           );
@@ -69,11 +66,11 @@ export async function runHandoffTaskWithLoader<T>(
         handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
           return pointer.handleMouse(
             event,
-            event.y === 3 ? legendHitAt(cancelHits, event.x - 8) : undefined,
+            event.y === 3 ? legendHitAt(cancelHits, event.x - 2) : undefined,
           );
         },
         handleInput(data: string): void {
-          if (matchesKey(data, Key.escape)) cancel();
+          if (keybindings.matches(data, "tui.select.cancel")) cancel();
         },
       };
     },

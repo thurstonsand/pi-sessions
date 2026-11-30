@@ -1,7 +1,5 @@
 # Changelog
 
-<!-- markdownlint-disable MD024 -->
-
 ## [Unreleased]
 
 ### Added

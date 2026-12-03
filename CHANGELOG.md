@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.25.0] - 2026-12-03
+
 - **Pi RPC mode and T3 Code** - `/title`, `/session-index`, and handoff children now work when Pi runs under an RPC host such as T3 Code.
 
 ### Added

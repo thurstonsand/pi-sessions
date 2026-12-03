@@ -16,6 +16,7 @@ run_step() {
 
 install_mise() {
   if [[ -x "${HOME}/.local/bin/mise" ]]; then
+    MISE_SELF_UPDATE_MINIMUM_RELEASE_AGE=3d "${HOME}/.local/bin/mise" self-update --yes
     return
   fi
 

@@ -6,8 +6,13 @@
 
 - `/title` and `/session-index` work in Pi's RPC mode, such as Pi inside T3 Code. They ask through the host's select and confirm dialogs instead of the terminal panels, which RPC hosts cannot show. `/title` shows the last auto-title error in its first dialog, since there is no clipboard to copy it to.
 
+### Changed
+
+- Raised the minimum supported Pi version to `1.8.0`.
+
 ### Fixed
 
+- On Pi 1.8.0, handoffs can create a child in a project with no session directory yet, and Herdr workers start under Git Bash on Windows.
 - The title wizard, handoff panels, session picker, and index panel now follow Pi's configured selection keys. Their hints show the keys Pi will actually accept.
 - In RPC mode, `/title folder` and `/title pi` ask which sessions to retitle before titling any, like the terminal wizard. They used to start retitling at once.
 - A handoff session opened by an RPC host generates its draft and asks to start, edit, or put it in the editor. It used to report "Cancelled" at once and drop the handoff, because RPC mode never shows the loader it waited on.

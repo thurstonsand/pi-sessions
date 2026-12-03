@@ -28,6 +28,7 @@ export function createFakeExtensionApi(): ExtensionAPI {
     sendMessage: vi.fn(),
     sendUserMessage: vi.fn(),
     appendEntry: vi.fn(),
+    appendUsage: vi.fn(),
     setSessionName: vi.fn(),
     getSessionName: vi.fn(),
     setLabel: vi.fn(),

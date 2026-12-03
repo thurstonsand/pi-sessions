@@ -1,4 +1,5 @@
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { shellQuote } from "./launch/shell.ts";
 import { HANDOFF_BOOTSTRAP_PENDING_CUSTOM_TYPE, type HandoffBootstrap } from "./metadata.ts";
@@ -53,7 +54,7 @@ export function prepareHandoffLaunch(options: {
     targetCwd: options.targetCwd,
     parentCwd: options.parentCwd,
     sessionId: manager.getSessionId(),
-    sessionDir: manager.usesDefaultSessionDir() ? undefined : manager.getSessionDir(),
+    sessionDir: manager.getCustomSessionDir(),
     model: options.model,
     tools: options.tools,
     approveProjectTrust: options.approveProjectTrust,
@@ -77,6 +78,7 @@ function flushPreparedSession(manager: SessionManager): void {
   }
 
   const lines = [header, ...manager.getEntries()].map((entry) => JSON.stringify(entry));
+  mkdirSync(dirname(sessionFile), { recursive: true });
   writeFileSync(sessionFile, `${lines.join("\n")}\n`, { flag: "wx" });
 }
 

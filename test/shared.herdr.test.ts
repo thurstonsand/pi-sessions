@@ -25,6 +25,7 @@ interface FakePane {
   tokens?: Record<string, string>;
   label?: string;
   command?: string[];
+  env?: Record<string, string>;
   cwd?: string;
   input?: string[];
 }
@@ -92,7 +93,7 @@ describe("Herdr workers", () => {
     expect(herdr.panes.find((candidate) => candidate.pane_id === "w2:p1")?.focused).toBe(true);
   });
 
-  it("launches a worker argv that runs the shell command", async () => {
+  it("runs a worker's shell command with the launch arguments and environment", async () => {
     const herdr = await startHerdr([pane("w1:p1", "w1", "w1:t1")]);
     const cwd = mkdtempSync(join(tmpdir(), "pi-sessions-herdr-worker-"));
     try {
@@ -105,8 +106,13 @@ describe("Herdr workers", () => {
       });
 
       // Herdr spawns the argv directly, with no shell of its own around it.
-      const [program, ...args] = herdr.panes.at(-1)?.command ?? [];
-      const run = spawnSync(program ?? "", args, { cwd, encoding: "utf8" });
+      const worker = herdr.panes.at(-1);
+      const [program, ...args] = worker?.command ?? [];
+      const run = spawnSync(program ?? "", args, {
+        cwd,
+        encoding: "utf8",
+        env: { ...process.env, ...worker?.env },
+      });
       expect(run.error).toBeUndefined();
       expect(readFileSync(join(cwd, "ran"), "utf8")).toBe("pi worker");
     } finally {
@@ -255,18 +261,13 @@ async function startHerdr(
       case "pane.list":
         return { result: { type: "pane_list", panes } };
       case "layout.apply": {
-        const root = params.root as { label: string; cwd: string; command: string[] };
+        const root = params.root as Pick<FakePane, "label" | "cwd" | "command" | "env">;
         const tabId = `${String(params.workspace_id)}:t${nextPane}`;
         const created = pane(
           `${String(params.workspace_id)}:p${nextPane}`,
           String(params.workspace_id),
           tabId,
-          {
-            label: root.label,
-            cwd: root.cwd,
-            command: root.command,
-            focused: params.focus === true,
-          },
+          { ...root, focused: params.focus === true },
         );
         nextPane += 1;
         panes.push(created);

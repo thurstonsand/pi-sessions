@@ -1,5 +1,9 @@
 import { connect } from "node:net";
-import { getShellConfig, SettingsManager } from "@earendil-works/pi-coding-agent";
+import {
+  getShellConfig,
+  SettingsManager,
+  SHELL_COMMAND_ENV_VAR,
+} from "@earendil-works/pi-coding-agent";
 import { type TSchema, Type } from "typebox";
 import { parseTypeBoxValue } from "./typebox.ts";
 
@@ -176,6 +180,10 @@ async function createWorker(
   const owner = await getPane(client, session.paneId);
   // Herdr runs the argv as is. Pi's own shell for its bash tool is Git Bash on Windows.
   const shell = getShellConfig(SettingsManager.create(options.cwd).getShellPath());
+  const command =
+    shell.commandTransport === "env"
+      ? { command: [shell.shell, ...shell.args], env: { [SHELL_COMMAND_ENV_VAR]: options.command } }
+      : { command: [shell.shell, ...shell.args, options.command] };
   const applied = parse(
     LAYOUT_APPLY_SCHEMA,
     await client.request("layout.apply", {
@@ -186,7 +194,7 @@ async function createWorker(
         type: "pane",
         label: options.name,
         cwd: options.cwd,
-        command: [shell.shell, ...shell.args, options.command],
+        ...command,
       },
     }),
     "layout.apply",

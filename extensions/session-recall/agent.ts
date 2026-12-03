@@ -1,11 +1,13 @@
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
-import type { ExtensionContext, ModelRuntime } from "@earendil-works/pi-coding-agent";
 import {
   createAgentSession,
   DefaultResourceLoader,
   defineTool,
+  type ExtensionContext,
   getAgentDir,
+  type ModelRuntime,
   SessionManager,
+  type UsageRecord,
 } from "@earendil-works/pi-coding-agent";
 import { type Static, Type } from "typebox";
 import { resolveAuthenticatedModel } from "../shared/model-resolution.ts";
@@ -128,6 +130,7 @@ export async function runSessionRecallAgent(params: {
   indexPath: string;
   recallSettings: RecallSettings | undefined;
   thinkingLevel: ThinkingLevel | undefined;
+  appendUsage: (record: UsageRecord) => void;
   signal?: AbortSignal | undefined;
 }): Promise<SessionRecallAgentResult | undefined> {
   params.signal?.throwIfAborted();
@@ -320,7 +323,21 @@ export async function runSessionRecallAgent(params: {
     if (nestedAbort) {
       await nestedAbort;
     }
-    session.dispose();
+    try {
+      for (const entry of sessionManager.getEntries()) {
+        if (entry.type !== "message" || entry.message.role !== "assistant") continue;
+        const { usage, provider, model, responseModel } = entry.message;
+        if (usage.totalTokens === 0 && usage.cost.total === 0) continue;
+        params.appendUsage({
+          kind: "session_recall",
+          provider,
+          model: responseModel ?? model,
+          usage,
+        });
+      }
+    } finally {
+      session.dispose();
+    }
   }
 
   if (!capturedArguments) {

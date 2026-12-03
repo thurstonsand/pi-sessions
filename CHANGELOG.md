@@ -12,6 +12,7 @@
 
 ### Fixed
 
+- Standalone `session_recall` now includes the reader model's tokens and cost in the calling session's Pi usage totals, even when the reader needs another attempt or stops without an answer.
 - On Pi 1.8.0, handoffs can create a child in a project with no session directory yet, and Herdr workers start under Git Bash on Windows.
 - The title wizard, handoff panels, session picker, and index panel now follow Pi's configured selection keys. Their hints show the keys Pi will actually accept.
 - In RPC mode, `/title folder` and `/title pi` ask which sessions to retitle before titling any, like the terminal wizard. They used to start retitling at once.

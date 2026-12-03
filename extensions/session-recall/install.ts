@@ -153,6 +153,7 @@ export function installRecall(
         indexPath,
         recallSettings: settings.recall,
         thinkingLevel: pi.getThinkingLevel(),
+        appendUsage: (record) => pi.appendUsage(record),
         signal,
       });
 

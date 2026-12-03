@@ -31,6 +31,11 @@ export default function install(pi: ExtensionAPI): void {
     faux.appendResponses([respond]);
     const last = context.messages.at(-1);
     const tools = getCurrentTools(context.messages);
+    if (tools.some((tool) => tool.name === "provide_results")) {
+      return context.messages.some((message) => message.role === "assistant")
+        ? fauxAssistantMessage(fauxToolCall("provide_results", { answer: "SMOKE_RECALL_ANSWER" }))
+        : fauxAssistantMessage("SMOKE_RECALL_RETRY");
+    }
     if (last?.role === "toolResult") {
       return fauxAssistantMessage(last.isError ? "SMOKE_TOOL_ERROR" : "SMOKE_TURN_DONE");
     }

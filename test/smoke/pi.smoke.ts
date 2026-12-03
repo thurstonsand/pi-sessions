@@ -334,6 +334,36 @@ test.each(["standalone", "claim", "host-tools"])("real Pi integration (%s)", asy
     expect(JSON.stringify(search.details)).toContain(parentId);
     expect(readFileSync(join(cwd, "fresh.txt"), "utf8")).toBe("SMOKE_FRESH_TOKEN");
     if (!withHost) {
+      const recall = await peer.tool("session_recall", {
+        session: parentId,
+        question: "What did that session write?",
+      });
+      expect(recall.details).toMatchObject({ answer: "SMOKE_RECALL_ANSWER" });
+      const entries = SessionManager.open((await ready(peerId, peer)).sessionFile).getEntries();
+      const recallOutput = entries.flatMap((entry) =>
+        entry.type === "usage" && entry.kind === "session_recall"
+          ? [{ provider: entry.provider, model: entry.model, output: entry.usage.output }]
+          : [],
+      );
+      expect(recallOutput).toEqual([
+        { provider: "smoke", model: "scripted", output: 5 },
+        { provider: "smoke", model: "scripted", output: 12 },
+      ]);
+      const callerOutput = entries.reduce(
+        (sum, entry) =>
+          sum +
+          (entry.type === "message" && entry.message.role === "assistant"
+            ? entry.message.usage.output
+            : 0),
+        0,
+      );
+      const id = randomUUID();
+      peer.send({ type: "get_session_stats", id });
+      const stats = await waitFor("recall session stats", () =>
+        peer.events.find((event) => event.type === "response" && event.id === id),
+      );
+      expect(stats.data).toMatchObject({ tokens: { output: callerOutput + 17 } });
+
       const peers = await parent.tool("session_list", {});
       expect(JSON.stringify(peers.details)).toContain(peerId);
       const sent = await parent.tool("session_send_message", {

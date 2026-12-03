@@ -21,8 +21,8 @@ vi.mock("@earendil-works/pi-coding-agent", () => ({
   },
   getAgentDir: () => "/tmp/agent-dir",
   SessionManager: {
-    inMemory: () => ({}),
-    create: () => ({ getSessionFile: () => "/tmp/recall-run.jsonl" }),
+    inMemory: () => ({ getEntries: () => [] }),
+    create: () => ({ getEntries: () => [], getSessionFile: () => "/tmp/recall-run.jsonl" }),
   },
   defineTool: (definition: unknown) => definition,
 }));
@@ -91,6 +91,7 @@ function baseParams(signal?: AbortSignal) {
     indexPath: "/tmp/index.sqlite",
     recallSettings: undefined,
     thinkingLevel: undefined,
+    appendUsage: vi.fn(),
     signal,
   };
 }

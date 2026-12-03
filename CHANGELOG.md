@@ -2,18 +2,20 @@
 
 ## [Unreleased]
 
+- **Pi RPC mode and T3 Code** - `/title`, `/session-index`, and handoff children now work when Pi runs under an RPC host such as T3 Code.
+
 ### Added
 
 - `/title` and `/session-index` work in Pi's RPC mode, such as Pi inside T3 Code. They ask through the host's select and confirm dialogs instead of the terminal panels, which RPC hosts cannot show. `/title` shows the last auto-title error in its first dialog, since there is no clipboard to copy it to.
 
 ### Changed
 
-- Raised the minimum supported Pi version to `1.8.0`.
+- Requires Pi `1.8.0` or later. Update Pi before updating pi-sessions.
 
 ### Fixed
 
 - Standalone `session_recall` now includes the reader model's tokens and cost in the calling session's Pi usage totals, even when the reader needs another attempt or stops without an answer.
-- On Pi 1.8.0, handoffs can create a child in a project with no session directory yet, and Herdr workers start under Git Bash on Windows.
+- On Pi 1.8.0, a handoff into another folder that has no Pi sessions yet creates its child instead of failing, and Herdr workers start in Git Bash panes on Windows.
 - The title wizard, handoff panels, session picker, and index panel now follow Pi's configured selection keys. Their hints show the keys Pi will actually accept.
 - In RPC mode, `/title folder` and `/title pi` ask which sessions to retitle before titling any, like the terminal wizard. They used to start retitling at once.
 - A handoff session opened by an RPC host generates its draft and asks to start, edit, or put it in the editor. It used to report "Cancelled" at once and drop the handoff, because RPC mode never shows the loader it waited on.

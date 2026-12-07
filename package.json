@@ -38,7 +38,7 @@
     "check": "mise run check"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.9",
+    "@biomejs/biome": "2.6.10",
     "@earendil-works/pi-agent-core": "^1.8.0",
     "@earendil-works/pi-ai": "^1.8.0",
     "@earendil-works/pi-coding-agent": "^1.8.0",

@@ -77,9 +77,11 @@
       "enabled": false
     },
     {
-      "description": "Node is pinned exactly wherever it is requested (mise, actions/setup-node, container images), so one PR moves every copy together. After the per-manager groups, so it overrides them.",
+      "description": "Node is pinned exactly wherever it is requested (mise, actions/setup-node, container images), so one PR moves every copy together, and it merges itself once every check passes so all repos move to a new Node within hours of each other. GitHub's own auto-merge is off here, so Renovate merges it. After the per-manager groups, so it overrides them.",
       "matchDepNames": ["node"],
-      "groupName": "Node"
+      "groupName": "Node",
+      "automerge": true,
+      "platformAutomerge": false
     },
     {
       "description": "biome.json's $schema names the exact Biome release, kept current by customManagers:biomeVersions, so Biome is pinned exactly as its install guide does (npm i -E) and the package, the schema, and any mise pin move in one PR. Last, so it overrides the per-manager groups.",

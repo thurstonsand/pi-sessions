@@ -1,6 +1,6 @@
 # Renovate's own toolset, overlaid on mise.toml by its tasks (see lint:renovate in mise.toml).
+# Renovate runs on mise.toml's Node. A second Node here would leave Renovate's Node PRs without mise.lock.
 [tools]
-node = "26.14.0"
 # Renovate relocks this tool with mise in safe mode, which ignores mise.toml's [settings], so its
 # 3-day wait is repeated here, where safe mode still reads it.
 "npm:renovate" = { version = "45.15.3", minimum_release_age = "3d", allow_builds = [

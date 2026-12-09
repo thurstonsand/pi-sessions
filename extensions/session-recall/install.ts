@@ -90,7 +90,9 @@ export function installRecall(
         throw new Error(resolvedTarget.error ?? "Unable to resolve session id.");
       }
 
-      const startingAnswer = getStartingSessionAnswer(resolvedTarget.resolved.sessionPath);
+      signal?.throwIfAborted();
+      const session = SessionManager.open(resolvedTarget.resolved.sessionPath);
+      const startingAnswer = getStartingSessionAnswer(session);
       if (startingAnswer) {
         const details: SessionRecallResultDetails = {
           answer: startingAnswer,
@@ -149,6 +151,7 @@ export function installRecall(
         ctx,
         modelRuntime,
         target: resolvedTarget.resolved,
+        session,
         question,
         indexPath,
         recallSettings: settings.recall,
@@ -194,13 +197,9 @@ export function installRecall(
   });
 }
 
-function getStartingSessionAnswer(sessionPath: string): string | undefined {
-  try {
-    if (isSessionStarting(SessionManager.open(sessionPath).getBranch())) {
-      return "This session is still starting: a handoff is in progress and it has not received its kickoff. Retry once the session is no longer starting.";
-    }
-  } catch {
-    // The navigation agent preserves the existing failure behavior for unreadable sessions.
+function getStartingSessionAnswer(session: SessionManager): string | undefined {
+  if (isSessionStarting(session.getBranch())) {
+    return "This session is still starting: a handoff is in progress and it has not received its kickoff. Retry once the session is no longer starting.";
   }
   return undefined;
 }

@@ -2,13 +2,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const {
   createAgentSessionMock,
-  loadSessionNavigationDataMock,
+  buildSessionNavigationDataMock,
   promptMock,
   abortMock,
   disposeMock,
 } = vi.hoisted(() => ({
   createAgentSessionMock: vi.fn(),
-  loadSessionNavigationDataMock: vi.fn(),
+  buildSessionNavigationDataMock: vi.fn(),
   promptMock: vi.fn(),
   abortMock: vi.fn(),
   disposeMock: vi.fn(),
@@ -28,7 +28,7 @@ vi.mock("@earendil-works/pi-coding-agent", () => ({
 }));
 
 vi.mock("../extensions/session-recall/navigate.ts", () => ({
-  loadSessionNavigationData: loadSessionNavigationDataMock,
+  buildSessionNavigationData: buildSessionNavigationDataMock,
   buildSessionMap: () => "(map)",
   buildSessionMetadata: () => ({
     sessionId: "session-1",
@@ -42,6 +42,7 @@ vi.mock("../extensions/session-recall/navigate.ts", () => ({
   readProjectAgentsMd: () => undefined,
   findBranchesForEntry: () => [],
   findSpanForEntry: () => undefined,
+  getEntrySize: () => 0,
   readEntriesFromEntry: () => ({ entries: [] }),
 }));
 
@@ -74,6 +75,8 @@ function setupFakeSession(): { getTool: (name: string) => CapturedTool } {
   };
 }
 
+const fakeSession = { getSessionId: () => "session-1" } as never;
+
 function baseParams(signal?: AbortSignal) {
   return {
     ctx: {
@@ -87,6 +90,7 @@ function baseParams(signal?: AbortSignal) {
       sessionId: "session-1",
       sessionPath: "/tmp/session-1.jsonl",
     } as never,
+    session: fakeSession,
     question: "What happened?",
     indexPath: "/tmp/index.sqlite",
     recallSettings: undefined,
@@ -98,7 +102,7 @@ function baseParams(signal?: AbortSignal) {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  loadSessionNavigationDataMock.mockReturnValue({
+  buildSessionNavigationDataMock.mockReturnValue({
     header: { cwd: "/repo/app" },
     entrySizes: new Map(),
     spans: [],
@@ -117,7 +121,7 @@ describe("session_recall abort handling", () => {
       name: "AbortError",
     });
 
-    expect(loadSessionNavigationDataMock).not.toHaveBeenCalled();
+    expect(buildSessionNavigationDataMock).not.toHaveBeenCalled();
     expect(createAgentSessionMock).not.toHaveBeenCalled();
   });
 
@@ -198,6 +202,10 @@ describe("session_recall abort handling", () => {
       answer: "The fix landed in commit abc123.",
       relevantFiles: [{ path: "/repo/app/src/fix.ts", reason: "Contains the fix" }],
     });
+    expect(buildSessionNavigationDataMock).toHaveBeenCalledWith(
+      fakeSession,
+      "/tmp/session-1.jsonl",
+    );
     expect(promptMock).toHaveBeenCalledTimes(1);
     expect(abortMock).not.toHaveBeenCalled();
     expect(disposeMock).toHaveBeenCalledTimes(1);

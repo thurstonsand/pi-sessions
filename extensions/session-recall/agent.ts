@@ -20,9 +20,10 @@ import { getDefaultSessionRecallRunsDir, type RecallSettings } from "../shared/s
 import {
   buildSessionMap,
   buildSessionMetadata,
+  buildSessionNavigationData,
   findBranchesForEntry,
   findSpanForEntry,
-  loadSessionNavigationData,
+  getEntrySize,
   type RecallReadResult,
   type RecallSearchHitBranch,
   type RecallSearchHitSpan,
@@ -126,6 +127,7 @@ export async function runSessionRecallAgent(params: {
   ctx: ExtensionContext;
   modelRuntime: ModelRuntime;
   target: SessionLineageRow;
+  session: SessionManager;
   question: string;
   indexPath: string;
   recallSettings: RecallSettings | undefined;
@@ -134,7 +136,7 @@ export async function runSessionRecallAgent(params: {
   signal?: AbortSignal | undefined;
 }): Promise<SessionRecallAgentResult | undefined> {
   params.signal?.throwIfAborted();
-  const navigationData = loadSessionNavigationData(params.target.sessionPath);
+  const navigationData = buildSessionNavigationData(params.session, params.target.sessionPath);
   const configured = params.recallSettings?.model
     ? resolveAuthenticatedModel({
         modelRuntime: params.modelRuntime,
@@ -185,7 +187,7 @@ export async function runSessionRecallAgent(params: {
         entryId: hit.entryId,
         sourceKind: hit.sourceKind,
         timestamp: hit.ts,
-        size: navigationData.entrySizes.get(hit.entryId) ?? 0,
+        size: getEntrySize(navigationData, hit.entryId),
         snippet: hit.snippet,
         branch: findBranchesForEntry(navigationData, hit.entryId),
         span: findSpanForEntry(navigationData, hit.entryId),

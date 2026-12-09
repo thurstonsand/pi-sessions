@@ -330,6 +330,12 @@ describe("session_recall tool", () => {
       answer: "Resolved by exact id.",
       relevant_files: [],
     });
+    expect(runSessionRecallAgentMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        session: expect.objectContaining({ getSessionId: expect.any(Function) }),
+      }),
+    );
+    expect(runSessionRecallAgentMock.mock.calls[0]?.[0].session.getSessionId()).toBe(sessionId);
   });
 
   it("redirects to session_send_message when the target is your own subagent", async () => {

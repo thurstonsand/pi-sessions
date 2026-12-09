@@ -1,7 +1,11 @@
+import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   buildSessionMap,
+  buildSessionNavigationData,
   findBranchesForEntry,
+  findSpanForEntry,
+  getEntrySize,
   loadSessionNavigationData,
   readEntriesFromEntry,
 } from "../extensions/session-recall/navigate.ts";
@@ -263,6 +267,182 @@ describe("session recall navigation", () => {
     );
     expect(() => readEntriesFromEntry(data, { entryId: "branch-summary", after: 2 })).toThrow(
       "crosses span boundary",
+    );
+  });
+
+  it("handles pre-span metadata entries and enforces span start boundaries", () => {
+    const root = testFs.createTempDir();
+    const sessionPath = testFs.writeJsonlFile(root, "session.jsonl", [
+      {
+        type: "session",
+        version: 3,
+        id: "dddddddd-dddd-dddd-dddd-dddddddddddd",
+        timestamp: "2026-03-22T00:00:00.000Z",
+        cwd: root,
+      },
+      {
+        type: "session_info",
+        id: "info-1",
+        parentId: null,
+        timestamp: "2026-03-22T00:00:01.000Z",
+        name: "Pre-span test",
+      },
+      {
+        type: "message",
+        id: "user-1",
+        parentId: "info-1",
+        timestamp: "2026-03-22T00:00:02.000Z",
+        message: { role: "user", content: [{ type: "text", text: "Hello" }] },
+      },
+      {
+        type: "message",
+        id: "assistant-a",
+        parentId: "user-1",
+        timestamp: "2026-03-22T00:00:03.000Z",
+        message: { role: "assistant", content: [{ type: "text", text: "A" }] },
+      },
+      {
+        type: "message",
+        id: "assistant-b",
+        parentId: "user-1",
+        timestamp: "2026-03-22T00:00:04.000Z",
+        message: { role: "assistant", content: [{ type: "text", text: "B" }] },
+      },
+    ]);
+
+    const data = loadSessionNavigationData(sessionPath);
+
+    expect(
+      findBranchesForEntry(data, "info-1")
+        .map((branch) => branch.branchLeafId)
+        .sort(),
+    ).toEqual(["assistant-a", "assistant-b"]);
+    expect(findSpanForEntry(data, "user-1")).toEqual({
+      startsAtEntryId: "user-1",
+      endsAtEntryId: "user-1",
+      isActive: true,
+      entriesBefore: 0,
+      entriesAfter: 0,
+    });
+    expect(() => readEntriesFromEntry(data, { entryId: "user-1", before: 1 })).toThrow(
+      "crosses span boundary",
+    );
+    expect(getEntrySize(data, "user-1")).toBe("[User]: Hello".length);
+    expect(getEntrySize(data, "missing")).toBe(0);
+  });
+
+  it("scopes an interior active leaf to entries on its root-to-active path", () => {
+    const root = testFs.createTempDir();
+    const sessionPath = testFs.writeJsonlFile(root, "session.jsonl", [
+      {
+        type: "session",
+        version: 3,
+        id: "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee",
+        timestamp: "2026-03-22T00:00:00.000Z",
+        cwd: root,
+      },
+      {
+        type: "message",
+        id: "root-user",
+        parentId: null,
+        timestamp: "2026-03-22T00:00:01.000Z",
+        message: { role: "user", content: [{ type: "text", text: "Root prompt" }] },
+      },
+      {
+        type: "message",
+        id: "shared-assistant",
+        parentId: "root-user",
+        timestamp: "2026-03-22T00:00:02.000Z",
+        message: { role: "assistant", content: [{ type: "text", text: "Shared" }] },
+      },
+      {
+        type: "message",
+        id: "branch-a",
+        parentId: "shared-assistant",
+        timestamp: "2026-03-22T00:00:03.000Z",
+        message: { role: "user", content: [{ type: "text", text: "Branch A" }] },
+      },
+      {
+        type: "message",
+        id: "branch-b",
+        parentId: "shared-assistant",
+        timestamp: "2026-03-22T00:00:04.000Z",
+        message: { role: "user", content: [{ type: "text", text: "Branch B" }] },
+      },
+    ]);
+
+    const session = SessionManager.open(sessionPath);
+    session.branch("shared-assistant");
+    const data = buildSessionNavigationData(session, sessionPath);
+
+    expect(
+      findBranchesForEntry(data, "root-user")
+        .map((branch) => branch.branchLeafId)
+        .sort(),
+    ).toEqual(["branch-a", "branch-b", "shared-assistant"]);
+    expect(
+      findBranchesForEntry(data, "shared-assistant")
+        .map((branch) => branch.branchLeafId)
+        .sort(),
+    ).toEqual(["branch-a", "branch-b", "shared-assistant"]);
+    expect(findBranchesForEntry(data, "branch-a").map((branch) => branch.branchLeafId)).toEqual([
+      "branch-a",
+    ]);
+    expect(data.branches.find((branch) => branch.leafId === "shared-assistant")).toEqual({
+      leafId: "shared-assistant",
+      startsAtEntryId: "root-user",
+      label: "Root prompt",
+      lastActivityAt: "2026-03-22T00:00:02.000Z",
+      entryCount: 2,
+      isActive: true,
+    });
+  });
+
+  it("navigates deeply chained spans without stack overflow", () => {
+    const root = testFs.createTempDir();
+    const timestamp = "2026-03-22T00:00:00.000Z";
+    const spanCount = 2500;
+    const sessionPath = testFs.writeJsonlFile(root, "session.jsonl", [
+      {
+        type: "session",
+        version: 3,
+        id: "ffffffff-ffff-ffff-ffff-ffffffffffff",
+        timestamp,
+        cwd: root,
+      },
+      {
+        type: "message",
+        id: "root-user",
+        parentId: null,
+        timestamp,
+        message: { role: "user", content: [{ type: "text", text: "Deep root" }] },
+      },
+      ...Array.from({ length: spanCount }, (_, index) => ({
+        type: "compaction",
+        id: `compact-${index}`,
+        parentId: index === 0 ? "root-user" : `compact-${index - 1}`,
+        timestamp,
+        firstKeptEntryId: "root-user",
+        tokensBefore: 100_000,
+        summary: `Summary ${index}`,
+      })),
+    ]);
+
+    const data = loadSessionNavigationData(sessionPath);
+
+    expect(data.spans).toHaveLength(spanCount + 1);
+    expect(findBranchesForEntry(data, "root-user").map((branch) => branch.branchLeafId)).toEqual([
+      `compact-${spanCount - 1}`,
+    ]);
+    expect(findSpanForEntry(data, `compact-${spanCount - 1}`)).toEqual({
+      startsAtEntryId: `compact-${spanCount - 1}`,
+      endsAtEntryId: `compact-${spanCount - 1}`,
+      isActive: true,
+      entriesBefore: 0,
+      entriesAfter: 0,
+    });
+    expect(readEntriesFromEntry(data, { entryId: "root-user", after: 0 }).entries[0]?.content).toBe(
+      "[User]: Deep root",
     );
   });
 });

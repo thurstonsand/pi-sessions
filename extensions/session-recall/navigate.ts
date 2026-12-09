@@ -23,10 +23,12 @@ export interface SessionNavigationData {
   entryById: Map<string, SessionEntry>;
   childrenByParent: Map<string | null, SessionEntry[]>;
   activeLeafId: string | undefined;
+  activePathIds: Set<string>;
   branches: SessionBranch[];
   spans: ConversationSpan[];
-  branchPaths: Map<string, SessionEntry[]>;
-  entryBranchesById: Map<string, RecallSearchHitBranch[]>;
+  hitBranchByLeafId: Map<string, RecallSearchHitBranch>;
+  spanBranchesByStartId: Map<string, RecallSearchHitBranch[]>;
+  interiorActiveBranch: RecallSearchHitBranch | undefined;
   spanByEntryId: Map<string, EntrySpanLocation>;
   entrySizes: Map<string, number>;
 }
@@ -87,7 +89,6 @@ export interface RecallSearchHitSpan {
 
 interface EntrySpanLocation {
   span: ConversationSpan;
-  pathEntries: SessionEntry[];
   startIndex: number;
   endIndex: number;
   entryIndex: number;
@@ -111,7 +112,13 @@ export interface SessionOutlineEntry {
 }
 
 export function loadSessionNavigationData(sessionPath: string): SessionNavigationData {
-  const session = SessionManager.open(sessionPath);
+  return buildSessionNavigationData(SessionManager.open(sessionPath), sessionPath);
+}
+
+export function buildSessionNavigationData(
+  session: SessionManager,
+  sessionPath: string,
+): SessionNavigationData {
   const header = session.getHeader();
   if (!header) {
     throw new Error(`Unable to parse session file: ${sessionPath}`);
@@ -121,19 +128,31 @@ export function loadSessionNavigationData(sessionPath: string): SessionNavigatio
   const entryById = new Map(entries.map((entry) => [entry.id, entry]));
   const childrenByParent = groupChildrenByParent(entries);
   const activeLeafId = session.getLeafId() ?? undefined;
-  const leafIds = getLeafIds(entries, childrenByParent, activeLeafId);
-  const branchPaths = new Map(leafIds.map((leafId) => [leafId, getPathToEntry(entryById, leafId)]));
-  const pathCounts = countBranchPathEntries(branchPaths);
-  const branches = leafIds.map((leafId) =>
-    buildBranch(branchPaths.get(leafId) ?? [], leafId, activeLeafId, pathCounts),
-  );
+  const { depthById, postOrder } = indexEntryTree(childrenByParent);
   const activePathIds = new Set(
-    activeLeafId ? (branchPaths.get(activeLeafId) ?? []).map((entry) => entry.id) : [],
+    activeLeafId ? getPathToEntry(entryById, activeLeafId).map((entry) => entry.id) : [],
   );
-  const spans = buildConversationSpans(childrenByParent, activePathIds);
-  const entryBranchesById = buildEntryBranchesById(branches, branchPaths);
-  const spanByEntryId = buildSpanByEntryId(spans, entryById);
-  const entrySizes = new Map(entries.map((entry) => [entry.id, measureEntrySize(entry)]));
+  const leafIds = getLeafIds(entries, childrenByParent, activeLeafId);
+  const subtreeLeafCount = countSubtreeLeaves(postOrder, childrenByParent, new Set(leafIds));
+  const branches = leafIds.map((leafId) =>
+    buildBranch(leafId, activeLeafId, entryById, depthById, subtreeLeafCount),
+  );
+  const { spans, spanByEntryId } = buildConversationSpans(
+    childrenByParent,
+    activePathIds,
+    depthById,
+  );
+  const hitBranchByLeafId = new Map<string, RecallSearchHitBranch>(
+    branches.map((branch) => [
+      branch.leafId,
+      { branchLeafId: branch.leafId, label: branch.label, isActive: branch.isActive },
+    ]),
+  );
+  const spanBranchesByStartId = buildSpanBranchesByStartId(spans, hitBranchByLeafId);
+  const interiorActiveBranch =
+    activeLeafId && (childrenByParent.get(activeLeafId)?.length ?? 0) > 0
+      ? hitBranchByLeafId.get(activeLeafId)
+      : undefined;
 
   return {
     header,
@@ -142,12 +161,14 @@ export function loadSessionNavigationData(sessionPath: string): SessionNavigatio
     entryById,
     childrenByParent,
     activeLeafId,
+    activePathIds,
     branches,
     spans,
-    branchPaths,
-    entryBranchesById,
+    hitBranchByLeafId,
+    spanBranchesByStartId,
+    interiorActiveBranch,
     spanByEntryId,
-    entrySizes,
+    entrySizes: new Map(),
   };
 }
 
@@ -253,7 +274,7 @@ export function readEntriesFromEntry(
   }
 
   const toEntryId = resolveToEntryId(data, anchor, params.toEntryId);
-  const pathEntries = resolvePathEntries(data, toEntryId);
+  const pathEntries = getPathToEntry(data.entryById, toEntryId);
   const anchorIndex = pathEntries.findIndex((entry) => entry.id === anchor.id);
   if (anchorIndex < 0) {
     throw new Error(`Entry ${anchor.id} is not on path to ${toEntryId}.`);
@@ -266,10 +287,10 @@ export function readEntriesFromEntry(
     before: params.before,
     after: params.after,
   });
-  assertReadStaysWithinSpan(data, pathEntries, readRange, params.toEntryId);
+  assertReadStaysWithinSpan(data, anchor, readRange, params.toEntryId);
   const toolOutput = params.toolOutput ?? "trimmed";
   const requestedEntries = pathEntries.slice(readRange.startIndex, readRange.endIndex + 1);
-  const page = renderReadPage(requestedEntries, toEntryId, data.entrySizes, toolOutput);
+  const page = renderReadPage(data, requestedEntries, toEntryId, toolOutput);
   const nextEntry =
     page.entries.length < requestedEntries.length
       ? requestedEntries[page.entries.length]
@@ -282,11 +303,70 @@ export function readEntriesFromEntry(
   };
 }
 
+export function getEntrySize(data: SessionNavigationData, entryId: string): number {
+  const cached = data.entrySizes.get(entryId);
+  if (cached !== undefined) {
+    return cached;
+  }
+
+  const entry = data.entryById.get(entryId);
+  if (!entry) {
+    return 0;
+  }
+
+  const size = measureEntrySize(entry);
+  data.entrySizes.set(entryId, size);
+  return size;
+}
+
 export function findBranchesForEntry(
   data: SessionNavigationData,
   entryId: string,
 ): RecallSearchHitBranch[] {
-  return data.entryBranchesById.get(entryId) ?? [];
+  const location = data.spanByEntryId.get(entryId);
+  if (location) {
+    const base = data.spanBranchesByStartId.get(location.span.startsAtEntryId) ?? [];
+    return data.interiorActiveBranch && data.activePathIds.has(entryId)
+      ? [...base, data.interiorActiveBranch]
+      : base;
+  }
+
+  const startEntry = data.entryById.get(entryId);
+  if (!startEntry) {
+    return [];
+  }
+
+  const result: RecallSearchHitBranch[] = [];
+  const stack: SessionEntry[] = [startEntry];
+  while (stack.length > 0) {
+    const current = stack.pop();
+    if (!current) continue;
+
+    const currentSpan = data.spanByEntryId.get(current.id);
+    if (currentSpan) {
+      const spanBranches = data.spanBranchesByStartId.get(currentSpan.span.startsAtEntryId);
+      if (spanBranches) result.push(...spanBranches);
+      continue;
+    }
+
+    const children = data.childrenByParent.get(current.id) ?? [];
+    if (children.length === 0) {
+      const leafBranch = data.hitBranchByLeafId.get(current.id);
+      if (leafBranch) result.push(leafBranch);
+      continue;
+    }
+
+    for (let i = children.length - 1; i >= 0; i--) {
+      const child = children[i];
+      if (child) stack.push(child);
+    }
+  }
+
+  if (data.interiorActiveBranch && data.activePathIds.has(entryId)) {
+    result.push(data.interiorActiveBranch);
+  }
+
+  return result;
 }
 
 export function findSpanForEntry(
@@ -346,131 +426,231 @@ function getLeafIds(
   return leafIds;
 }
 
-function buildBranch(
-  pathEntries: SessionEntry[],
-  leafId: string,
-  activeLeafId: string | undefined,
-  pathCounts: Map<string, number>,
-): SessionBranch {
-  const leaf = pathEntries[pathEntries.length - 1];
-  const startsAt = findBranchStart(pathEntries, pathCounts) ?? leaf;
-  const startIndex = startsAt ? pathEntries.findIndex((entry) => entry.id === startsAt.id) : 0;
-  const uniqueEntries = pathEntries.slice(Math.max(0, startIndex));
-  return {
-    leafId,
-    startsAtEntryId: startsAt?.id ?? leafId,
-    label: buildBranchLabel(uniqueEntries),
-    lastActivityAt: leaf?.timestamp ?? "",
-    entryCount: pathEntries.length,
-    isActive: leafId === activeLeafId,
-  };
-}
+function indexEntryTree(childrenByParent: Map<string | null, SessionEntry[]>): {
+  depthById: Map<string, number>;
+  postOrder: SessionEntry[];
+} {
+  const depthById = new Map<string, number>();
+  const postOrder: SessionEntry[] = [];
+  const stack: Array<{ entry: SessionEntry; depth: number; expanded: boolean }> = [];
+  const roots = childrenByParent.get(null) ?? [];
 
-function buildBranchLabel(entries: SessionEntry[]): string {
-  const userMessage = findFirstUserMessage(entries);
-  if (userMessage && "content" in userMessage.message) {
-    return truncateInline(contentToText(userMessage.message.content), 80);
+  for (let i = roots.length - 1; i >= 0; i--) {
+    const root = roots[i];
+    if (root) stack.push({ entry: root, depth: 0, expanded: false });
   }
 
-  const leaf = entries[entries.length - 1];
-  return leaf ? `${leaf.type} ${leaf.id}` : "empty branch";
-}
+  while (stack.length > 0) {
+    const frame = stack.pop();
+    if (!frame) continue;
 
-function buildEntryBranchesById(
-  branches: SessionBranch[],
-  branchPaths: Map<string, SessionEntry[]>,
-): Map<string, RecallSearchHitBranch[]> {
-  const result = new Map<string, RecallSearchHitBranch[]>();
-  const branchByLeafId = new Map(branches.map((branch) => [branch.leafId, branch]));
-
-  for (const [leafId, pathEntries] of branchPaths) {
-    const branch = branchByLeafId.get(leafId);
-    if (!branch) {
-      continue;
-    }
-    const hitBranch: RecallSearchHitBranch = {
-      branchLeafId: branch.leafId,
-      label: branch.label,
-      isActive: branch.isActive,
-    };
-    for (const entry of pathEntries) {
-      const current = result.get(entry.id) ?? [];
-      current.push(hitBranch);
-      result.set(entry.id, current);
-    }
-  }
-
-  return result;
-}
-
-function buildSpanByEntryId(
-  spans: ConversationSpan[],
-  entryById: Map<string, SessionEntry>,
-): Map<string, EntrySpanLocation> {
-  const result = new Map<string, EntrySpanLocation>();
-
-  for (const span of spans) {
-    const pathEntries = getPathToEntry(entryById, span.endsAtEntryId);
-    const startIndex = pathEntries.findIndex((entry) => entry.id === span.startsAtEntryId);
-    const endIndex = pathEntries.findIndex((entry) => entry.id === span.endsAtEntryId);
-    if (startIndex < 0 || endIndex < startIndex) {
+    if (frame.expanded) {
+      postOrder.push(frame.entry);
       continue;
     }
 
-    for (let entryIndex = startIndex; entryIndex <= endIndex; entryIndex++) {
-      const entry = pathEntries[entryIndex];
-      if (!entry) {
-        continue;
-      }
-      result.set(entry.id, { span, pathEntries, startIndex, endIndex, entryIndex });
+    depthById.set(frame.entry.id, frame.depth);
+    stack.push({ entry: frame.entry, depth: frame.depth, expanded: true });
+
+    const children = childrenByParent.get(frame.entry.id) ?? [];
+    for (let i = children.length - 1; i >= 0; i--) {
+      const child = children[i];
+      if (child) stack.push({ entry: child, depth: frame.depth + 1, expanded: false });
     }
   }
 
-  return result;
+  return { depthById, postOrder };
 }
 
-function countBranchPathEntries(branchPaths: Map<string, SessionEntry[]>): Map<string, number> {
+function countSubtreeLeaves(
+  postOrder: SessionEntry[],
+  childrenByParent: Map<string | null, SessionEntry[]>,
+  leafIdSet: Set<string>,
+): Map<string, number> {
   const counts = new Map<string, number>();
-  for (const pathEntries of branchPaths.values()) {
-    for (const entry of pathEntries) {
-      counts.set(entry.id, (counts.get(entry.id) ?? 0) + 1);
+  for (const entry of postOrder) {
+    let count = leafIdSet.has(entry.id) ? 1 : 0;
+    for (const child of childrenByParent.get(entry.id) ?? []) {
+      count += counts.get(child.id) ?? 0;
     }
+    counts.set(entry.id, count);
   }
   return counts;
 }
 
-function findBranchStart(
-  pathEntries: SessionEntry[],
-  pathCounts: Map<string, number>,
-): SessionEntry | undefined {
-  return pathEntries.find((entry) => (pathCounts.get(entry.id) ?? 0) === 1) ?? pathEntries[0];
+function buildBranch(
+  leafId: string,
+  activeLeafId: string | undefined,
+  entryById: Map<string, SessionEntry>,
+  depthById: Map<string, number>,
+  subtreeLeafCount: Map<string, number>,
+): SessionBranch {
+  const leaf = entryById.get(leafId);
+  if (!leaf) {
+    return {
+      leafId,
+      startsAtEntryId: leafId,
+      label: "empty branch",
+      lastActivityAt: "",
+      entryCount: 0,
+      isActive: leafId === activeLeafId,
+    };
+  }
+
+  const depth = depthById.get(leafId);
+  const onlyThisLeaf = subtreeLeafCount.get(leafId) === 1;
+  let current: SessionEntry | undefined = leaf;
+  let startsAt: SessionEntry = leaf;
+  let firstUserMessage: SessionMessageEntry | undefined;
+  let walked = 0;
+
+  while (current) {
+    walked += 1;
+    startsAt = current;
+    if (isNonEmptyUserMessage(current)) {
+      firstUserMessage = current;
+    }
+
+    const parent: SessionEntry | undefined = current.parentId
+      ? entryById.get(current.parentId)
+      : undefined;
+    if (!parent || (onlyThisLeaf && subtreeLeafCount.get(parent.id) !== 1)) {
+      break;
+    }
+    current = parent;
+  }
+
+  const entryCount = depth !== undefined ? depth + 1 : walked;
+  const label =
+    firstUserMessage && "content" in firstUserMessage.message
+      ? truncateInline(contentToText(firstUserMessage.message.content), 80)
+      : `${leaf.type} ${leaf.id}`;
+
+  return {
+    leafId,
+    startsAtEntryId: startsAt.id,
+    label,
+    lastActivityAt: leaf.timestamp,
+    entryCount,
+    isActive: leafId === activeLeafId,
+  };
+}
+
+function buildSpanBranchesByStartId(
+  spans: ConversationSpan[],
+  hitBranchByLeafId: Map<string, RecallSearchHitBranch>,
+): Map<string, RecallSearchHitBranch[]> {
+  // Spans are in DFS pre-order, so reverse iteration visits child spans before parents.
+  const result = new Map<string, RecallSearchHitBranch[]>();
+  for (let i = spans.length - 1; i >= 0; i--) {
+    const span = spans[i];
+    if (!span) continue;
+
+    const spanBranches: RecallSearchHitBranch[] = [];
+    if (span.branchesTo.length === 0) {
+      const leafBranch = hitBranchByLeafId.get(span.endsAtEntryId);
+      if (leafBranch) spanBranches.push(leafBranch);
+    } else {
+      for (const childStartId of span.branchesTo) {
+        const childBranches = result.get(childStartId);
+        if (childBranches) spanBranches.push(...childBranches);
+      }
+    }
+    result.set(span.startsAtEntryId, spanBranches);
+  }
+  return result;
 }
 
 function buildConversationSpans(
   childrenByParent: Map<string | null, SessionEntry[]>,
   activePathIds: Set<string>,
-): ConversationSpan[] {
-  return (childrenByParent.get(null) ?? []).flatMap((root) =>
-    getConversationRootStarts(root, childrenByParent).flatMap((start) =>
-      buildConversationSpansFrom(start, childrenByParent, activePathIds),
-    ),
-  );
+  depthById: Map<string, number>,
+): {
+  spans: ConversationSpan[];
+  spanByEntryId: Map<string, EntrySpanLocation>;
+} {
+  const spans: ConversationSpan[] = [];
+  const spanByEntryId = new Map<string, EntrySpanLocation>();
+  const stack: SessionEntry[] = [];
+  const rootStarts = getConversationRootStarts(childrenByParent.get(null) ?? [], childrenByParent);
+
+  for (let i = rootStarts.length - 1; i >= 0; i--) {
+    const start = rootStarts[i];
+    if (start) stack.push(start);
+  }
+
+  while (stack.length > 0) {
+    const startEntry = stack.pop();
+    if (!startEntry) continue;
+
+    const entries = collectSpanEntries(startEntry, childrenByParent);
+    const endEntry = entries[entries.length - 1] ?? startEntry;
+    const branchesTo = getSpanBranchesTo(endEntry, childrenByParent);
+    const span: ConversationSpan = {
+      startsAtEntryId: startEntry.id,
+      endsAtEntryId: endEntry.id,
+      branchesTo: branchesTo.map((entry) => entry.id),
+      isActive: entries.some((entry) => activePathIds.has(entry.id)),
+      firstUserMessage: summarizeUserMessage(findFirstUserMessage(entries)),
+      entryCount: entries.length,
+      lastActivityAt: endEntry.timestamp,
+      branchSummary:
+        startEntry.type === "branch_summary" ? summarizeSummaryEntry(startEntry) : undefined,
+      compaction: startEntry.type === "compaction" ? summarizeSummaryEntry(startEntry) : undefined,
+    };
+    spans.push(span);
+
+    const startIndex = depthById.get(startEntry.id) ?? 0;
+    const endIndex = startIndex + entries.length - 1;
+    for (let offset = 0; offset < entries.length; offset++) {
+      const entry = entries[offset];
+      if (!entry) continue;
+      spanByEntryId.set(entry.id, {
+        span,
+        startIndex,
+        endIndex,
+        entryIndex: startIndex + offset,
+      });
+    }
+
+    for (let i = branchesTo.length - 1; i >= 0; i--) {
+      const nextStart = branchesTo[i];
+      if (nextStart) stack.push(nextStart);
+    }
+  }
+
+  return { spans, spanByEntryId };
 }
 
 function getConversationRootStarts(
-  root: SessionEntry,
+  roots: SessionEntry[],
   childrenByParent: Map<string | null, SessionEntry[]>,
 ): SessionEntry[] {
-  if (isConversationEntry(root)) {
-    return [root];
+  const starts: SessionEntry[] = [];
+  const stack: SessionEntry[] = [];
+
+  for (let i = roots.length - 1; i >= 0; i--) {
+    const root = roots[i];
+    if (root) stack.push(root);
   }
 
-  const children = childrenByParent.get(root.id) ?? [];
-  if (children.length === 0) {
-    return [];
+  while (stack.length > 0) {
+    const current = stack.pop();
+    if (!current) continue;
+
+    if (isConversationEntry(current)) {
+      starts.push(current);
+      continue;
+    }
+
+    const children = childrenByParent.get(current.id) ?? [];
+    for (let i = children.length - 1; i >= 0; i--) {
+      const child = children[i];
+      if (child) stack.push(child);
+    }
   }
 
-  return children.flatMap((child) => getConversationRootStarts(child, childrenByParent));
+  return starts;
 }
 
 function isConversationEntry(entry: SessionEntry): boolean {
@@ -480,35 +660,6 @@ function isConversationEntry(entry: SessionEntry): boolean {
     entry.type === "branch_summary" ||
     entry.type === "compaction"
   );
-}
-
-function buildConversationSpansFrom(
-  startEntry: SessionEntry,
-  childrenByParent: Map<string | null, SessionEntry[]>,
-  activePathIds: Set<string>,
-): ConversationSpan[] {
-  const entries = collectSpanEntries(startEntry, childrenByParent);
-  const endEntry = entries[entries.length - 1] ?? startEntry;
-  const branchesTo = getSpanBranchesTo(endEntry, childrenByParent);
-  const span: ConversationSpan = {
-    startsAtEntryId: startEntry.id,
-    endsAtEntryId: endEntry.id,
-    branchesTo: branchesTo.map((entry) => entry.id),
-    isActive: entries.some((entry) => activePathIds.has(entry.id)),
-    firstUserMessage: summarizeUserMessage(findFirstUserMessage(entries)),
-    entryCount: entries.length,
-    lastActivityAt: endEntry.timestamp,
-    branchSummary:
-      startEntry.type === "branch_summary" ? summarizeSummaryEntry(startEntry) : undefined,
-    compaction: startEntry.type === "compaction" ? summarizeSummaryEntry(startEntry) : undefined,
-  };
-
-  return [
-    span,
-    ...branchesTo.flatMap((entry) =>
-      buildConversationSpansFrom(entry, childrenByParent, activePathIds),
-    ),
-  ];
 }
 
 function collectSpanEntries(
@@ -568,7 +719,7 @@ function resolveToEntryId(
     return containingSpan.endsAtEntryId;
   }
 
-  const containingBranches = data.entryBranchesById.get(anchor.id) ?? [];
+  const containingBranches = findBranchesForEntry(data, anchor.id);
   const activeBranch = containingBranches.find((branch) => branch.isActive);
   return activeBranch?.branchLeafId ?? containingBranches[0]?.branchLeafId ?? anchor.id;
 }
@@ -601,7 +752,7 @@ function resolveReadRange(params: {
 
 function assertReadStaysWithinSpan(
   data: SessionNavigationData,
-  pathEntries: SessionEntry[],
+  anchor: SessionEntry,
   readRange: ReadRange,
   explicitToEntryId: string | undefined,
 ): void {
@@ -609,9 +760,8 @@ function assertReadStaysWithinSpan(
     return;
   }
 
-  const anchor = pathEntries[readRange.startIndex];
-  const location = anchor ? data.spanByEntryId.get(anchor.id) : undefined;
-  if (!anchor || !location) {
+  const location = data.spanByEntryId.get(anchor.id);
+  if (!location) {
     return;
   }
 
@@ -620,10 +770,6 @@ function assertReadStaysWithinSpan(
       `recall_read context crosses span boundary from ${anchor.id}. Pass ${location.span.endsAtEntryId} or another descendant entry id as to to read across spans.`,
     );
   }
-}
-
-function resolvePathEntries(data: SessionNavigationData, entryId: string): SessionEntry[] {
-  return data.branchPaths.get(entryId) ?? getPathToEntry(data.entryById, entryId);
 }
 
 function getPathToEntry(entryById: Map<string, SessionEntry>, entryId: string): SessionEntry[] {
@@ -644,16 +790,16 @@ function normalizeContextCount(value: number | undefined): number {
 }
 
 function renderReadPage(
+  data: SessionNavigationData,
   entries: SessionEntry[],
   toEntryId: string,
-  entrySizes: Map<string, number>,
   toolOutput: RecallToolOutput,
 ): { entries: RecallReadEntry[] } {
   const renderedEntries: RecallReadEntry[] = [];
   let renderedSize = 0;
 
   for (const entry of entries) {
-    const renderedEntry = renderReadEntry(entry, toEntryId, entrySizes, toolOutput);
+    const renderedEntry = renderReadEntry(data, entry, toEntryId, toolOutput);
     const nextSize = renderedSize + renderedEntry.content.length;
     if (renderedEntries.length > 0 && nextSize > MAX_RECALL_READ_RESULT_CHARS) {
       break;
@@ -667,12 +813,19 @@ function renderReadPage(
 }
 
 function renderReadEntry(
+  data: SessionNavigationData,
   entry: SessionEntry,
   toEntryId: string,
-  entrySizes: Map<string, number>,
   toolOutput: RecallToolOutput,
 ): RecallReadEntry {
   const rendered = renderEntryContent(entry, toolOutput);
+  let size: number;
+  if (toolOutput === "whole") {
+    size = rendered.length;
+    data.entrySizes.set(entry.id, size);
+  } else {
+    size = getEntrySize(data, entry.id);
+  }
   const truncated = truncateBlock(rendered, MAX_ENTRY_RENDER_CHARS);
   return {
     entryId: entry.id,
@@ -680,7 +833,7 @@ function renderReadEntry(
     timestamp: entry.timestamp,
     toEntryId,
     toolOutput,
-    size: entrySizes.get(entry.id) ?? measureEntrySize(entry),
+    size,
     content: truncated.text,
     truncated: truncated.truncated,
   };
@@ -713,12 +866,15 @@ function summarizeSummaryEntry(entry: SessionEntry): SessionOutlineEntry | undef
 }
 
 function findFirstUserMessage(entries: SessionEntry[]): SessionMessageEntry | undefined {
-  return entries.find(
-    (entry): entry is SessionMessageEntry =>
-      entry.type === "message" &&
-      entry.message.role === "user" &&
-      "content" in entry.message &&
-      contentToText(entry.message.content).length > 0,
+  return entries.find(isNonEmptyUserMessage);
+}
+
+function isNonEmptyUserMessage(entry: SessionEntry): entry is SessionMessageEntry {
+  return (
+    entry.type === "message" &&
+    entry.message.role === "user" &&
+    "content" in entry.message &&
+    contentToText(entry.message.content).length > 0
   );
 }
 

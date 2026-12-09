@@ -12,8 +12,12 @@ import { contentToText, isRecord, truncateBlock, truncateInline } from "../share
 
 const MAX_TOOL_RESULT_PREVIEW_CHARS = 300;
 const MAX_TOOL_CALL_ARGUMENT_PREVIEW_CHARS = 300;
+const MAX_SPAN_USER_PREVIEW_CHARS = 200;
 const MAX_ENTRY_RENDER_CHARS = 12_000;
 const MAX_RECALL_READ_RESULT_CHARS = 50 * 1024;
+const MAX_RECALL_MAP_RESULT_CHARS = 32 * 1024;
+const DEFAULT_RECALL_MAP_LIMIT = 40;
+const MAX_RECALL_MAP_LIMIT = 100;
 const MAX_AGENTS_MD_CHARS = 20_000;
 
 export interface SessionNavigationData {
@@ -42,16 +46,33 @@ export interface SessionBranch {
   isActive: boolean;
 }
 
+export interface RecallSpanSummaryRef {
+  entryId: string;
+  size: number;
+}
+
 export interface ConversationSpan {
   startsAtEntryId: string;
   endsAtEntryId: string;
   branchesTo: string[];
   isActive: boolean;
-  firstUserMessage?: SessionOutlineEntry | undefined;
+  firstUserPreview?: string | undefined;
   entryCount: number;
   lastActivityAt: string;
-  branchSummary?: SessionOutlineEntry | undefined;
-  compaction?: SessionOutlineEntry | undefined;
+  branchSummary?: RecallSpanSummaryRef | undefined;
+  compaction?: RecallSpanSummaryRef | undefined;
+}
+
+export interface RecallMapSpan extends ConversationSpan {
+  index: number;
+}
+
+export interface RecallMapResult {
+  spans: RecallMapSpan[];
+  totalSpans: number;
+  offset: number;
+  nextOffset?: number | undefined;
+  activeOnly: boolean;
 }
 
 export type RecallToolOutput = "trimmed" | "whole";
@@ -94,6 +115,11 @@ interface EntrySpanLocation {
   entryIndex: number;
 }
 
+export interface SpanAnchor {
+  startsAtEntryId: string;
+  endsAtEntryId: string;
+}
+
 export interface SessionMetadataSummary {
   sessionId: string;
   sessionName: string;
@@ -102,13 +128,12 @@ export interface SessionMetadataSummary {
   modifiedAt: string;
   entryCount: number;
   messageCount: number;
-}
-
-export interface SessionOutlineEntry {
-  entryId: string;
-  type: string;
-  timestamp: string;
-  text: string;
+  spanCount: number;
+  branchCount: number;
+  compactionCount: number;
+  activeLeafId: string | undefined;
+  activeTailSpan: SpanAnchor | undefined;
+  rootSpans: SpanAnchor[];
 }
 
 export function loadSessionNavigationData(sessionPath: string): SessionNavigationData {
@@ -177,6 +202,12 @@ export function buildSessionMetadata(data: SessionNavigationData): SessionMetada
     .map((entry) => entry.timestamp)
     .filter(Boolean)
     .sort();
+  const childSpanStarts = new Set(data.spans.flatMap((span) => span.branchesTo));
+  const rootSpans = data.spans
+    .filter((span) => !childSpanStarts.has(span.startsAtEntryId))
+    .map((span) => ({ startsAtEntryId: span.startsAtEntryId, endsAtEntryId: span.endsAtEntryId }));
+  const activeTail = data.spans.findLast((span) => span.isActive);
+
   return {
     sessionId: data.header.id,
     sessionName: data.sessionName,
@@ -185,61 +216,115 @@ export function buildSessionMetadata(data: SessionNavigationData): SessionMetada
     modifiedAt: timestamps[timestamps.length - 1] ?? data.header.timestamp,
     entryCount: data.entries.length,
     messageCount: data.entries.filter((entry) => entry.type === "message").length,
+    spanCount: data.spans.length,
+    branchCount: data.branches.length,
+    compactionCount: data.spans.filter((span) => span.compaction !== undefined).length,
+    activeLeafId: data.activeLeafId,
+    activeTailSpan: activeTail
+      ? { startsAtEntryId: activeTail.startsAtEntryId, endsAtEntryId: activeTail.endsAtEntryId }
+      : undefined,
+    rootSpans,
   };
 }
 
-export function buildSessionMap(data: SessionNavigationData): string {
-  return `- Entry ids are short hex-like ids such as \`1a2b3c4d\`.
-- Pi sessions are trees: rewinds create multiple root-to-leaf conversation branches. Spans marked \`on_active_branch\` are part of the current live path; shared trunk spans can be on the active branch while still branching to abandoned spans.
-- \`branches_to\` lists the next span start ids that continue from the current span. Multiple values mean the conversation forked there.
-- Start with this map for structure. Prefer \`recall_search\` to locate specific terms, decisions, files, or tool activity, then use \`recall_read\` to inspect full evidence around the most relevant hits.
+export function readSessionMap(
+  data: SessionNavigationData,
+  params: {
+    offset?: number | undefined;
+    limit?: number | undefined;
+    activeOnly?: boolean | undefined;
+  } = {},
+): RecallMapResult {
+  const activeOnly = params.activeOnly ?? false;
+  const pool = activeOnly ? data.spans.filter((span) => span.isActive) : data.spans;
+  const totalSpans = pool.length;
+  if (totalSpans === 0) {
+    return { spans: [], totalSpans: 0, offset: 0, activeOnly };
+  }
 
-### Conversation Spans
-${formatConversationSpans(data.spans)}`;
+  const limit = normalizeMapLimit(params.limit);
+  const offset = normalizeMapOffset(params.offset, totalSpans);
+  const end = Math.min(totalSpans, offset + limit);
+  const page: RecallMapSpan[] = [];
+  let renderedSize = 0;
+
+  for (let index = offset; index < end; index++) {
+    const span = pool[index];
+    if (!span) continue;
+    const item: RecallMapSpan = { index, ...span };
+    const nextSize = renderedSize + formatRecallMapSpan(item).length + 1;
+    if (page.length > 0 && nextSize > MAX_RECALL_MAP_RESULT_CHARS) {
+      break;
+    }
+    page.push(item);
+    renderedSize = nextSize;
+  }
+
+  const nextOffset = offset + page.length < totalSpans ? offset + page.length : undefined;
+  return {
+    spans: page,
+    totalSpans,
+    offset,
+    ...(nextOffset !== undefined ? { nextOffset } : {}),
+    activeOnly,
+  };
 }
 
-function formatConversationSpans(spans: ConversationSpan[]): string {
-  if (spans.length === 0) {
-    return "No conversation spans found.";
+export function formatRecallMapResult(result: RecallMapResult): string {
+  if (result.totalSpans === 0) {
+    return result.activeOnly
+      ? "No conversation spans found on the active branch."
+      : "No conversation spans found.";
   }
 
-  return spans.map(formatConversationSpan).join("\n\n");
-}
-
-function formatConversationSpan(span: ConversationSpan): string {
-  const lines = [
-    `#### Span (${span.startsAtEntryId}, ${span.endsAtEntryId})${span.isActive ? " (on_active_branch)" : ""}`,
-    ...(span.branchesTo.length > 0 ? [`- branches_to: ${span.branchesTo.join(" | ")}`] : []),
-    `- entries: ${span.entryCount}`,
-    `- last_activity: ${span.lastActivityAt}`,
-  ];
-
-  if (span.firstUserMessage) {
-    lines.push("- first_user_message:", formatMarkdownBlock(span.firstUserMessage.text, "  "));
+  if (result.spans.length === 0) {
+    return `No spans at offset ${result.offset} (total spans: ${result.totalSpans}).`;
   }
 
-  if (span.branchSummary) {
-    lines.push("- branch_summary:", formatBlockEntry(span.branchSummary));
-  }
+  const lastIndex = result.offset + result.spans.length - 1;
+  const header = `Showing spans ${result.offset}..${lastIndex} of ${result.totalSpans}${result.activeOnly ? " (active_only)" : ""}:`;
+  const lines = [header, ...result.spans.map(formatRecallMapSpan)];
 
-  if (span.compaction) {
-    lines.push("- compaction:", formatBlockEntry(span.compaction));
+  if (result.nextOffset !== undefined) {
+    const activeSuffix = result.activeOnly ? " and active_only true" : "";
+    lines.push("", `Next page: call recall_map with offset ${result.nextOffset}${activeSuffix}.`);
   }
 
   return lines.join("\n");
 }
 
-function formatBlockEntry(entry: SessionOutlineEntry): string {
-  return [
-    `  entry: ${entry.entryId}`,
-    `  timestamp: ${entry.timestamp}`,
-    "  content:",
-    formatMarkdownBlock(entry.text, "    "),
-  ].join("\n");
+function formatRecallMapSpan(span: RecallMapSpan): string {
+  const markers: string[] = [];
+  if (span.isActive) markers.push("on_active_branch");
+  if (span.compaction) {
+    markers.push(`compaction=${span.compaction.entryId} (${span.compaction.size} chars)`);
+  }
+  if (span.branchSummary) {
+    markers.push(`branch_summary=${span.branchSummary.entryId} (${span.branchSummary.size} chars)`);
+  }
+  const markerText = markers.length > 0 ? ` [${markers.join("; ")}]` : "";
+  const branchesText =
+    span.branchesTo.length > 0 ? `; branches_to=${span.branchesTo.join(" | ")}` : "";
+  const line = `- [${span.index}] (${span.startsAtEntryId}, ${span.endsAtEntryId})${markerText}; entries=${span.entryCount}; last=${span.lastActivityAt}${branchesText}`;
+  return span.firstUserPreview ? `${line}\n  first_user: ${span.firstUserPreview}` : line;
 }
 
-function formatMarkdownBlock(value: string, prefix: string): string {
-  return [`${prefix}\`\`\`\`md`, indentBlock(value, prefix), `${prefix}\`\`\`\``].join("\n");
+function normalizeMapLimit(value: number | undefined): number {
+  if (value === undefined || !Number.isFinite(value)) {
+    return DEFAULT_RECALL_MAP_LIMIT;
+  }
+  return Math.max(1, Math.min(MAX_RECALL_MAP_LIMIT, Math.trunc(value)));
+}
+
+function normalizeMapOffset(value: number | undefined, totalSpans: number): number {
+  if (value === undefined || !Number.isFinite(value)) {
+    return 0;
+  }
+  const truncated = Math.trunc(value);
+  if (truncated < 0) {
+    return Math.max(0, totalSpans + truncated);
+  }
+  return Math.min(totalSpans, truncated);
 }
 
 export function readProjectAgentsMd(cwd: string): string | undefined {
@@ -586,17 +671,26 @@ function buildConversationSpans(
     const entries = collectSpanEntries(startEntry, childrenByParent);
     const endEntry = entries[entries.length - 1] ?? startEntry;
     const branchesTo = getSpanBranchesTo(endEntry, childrenByParent);
+    const firstUser = findFirstUserMessage(entries);
     const span: ConversationSpan = {
       startsAtEntryId: startEntry.id,
       endsAtEntryId: endEntry.id,
       branchesTo: branchesTo.map((entry) => entry.id),
       isActive: entries.some((entry) => activePathIds.has(entry.id)),
-      firstUserMessage: summarizeUserMessage(findFirstUserMessage(entries)),
+      firstUserPreview:
+        firstUser && "content" in firstUser.message
+          ? truncateInline(contentToText(firstUser.message.content), MAX_SPAN_USER_PREVIEW_CHARS)
+          : undefined,
       entryCount: entries.length,
       lastActivityAt: endEntry.timestamp,
       branchSummary:
-        startEntry.type === "branch_summary" ? summarizeSummaryEntry(startEntry) : undefined,
-      compaction: startEntry.type === "compaction" ? summarizeSummaryEntry(startEntry) : undefined,
+        startEntry.type === "branch_summary"
+          ? { entryId: startEntry.id, size: String(startEntry.summary ?? "").length }
+          : undefined,
+      compaction:
+        startEntry.type === "compaction"
+          ? { entryId: startEntry.id, size: String(startEntry.summary ?? "").length }
+          : undefined,
     };
     spans.push(span);
 
@@ -839,32 +933,6 @@ function renderReadEntry(
   };
 }
 
-function summarizeUserMessage(entry: SessionEntry | undefined): SessionOutlineEntry | undefined {
-  if (entry?.type !== "message" || entry.message.role !== "user") {
-    return undefined;
-  }
-
-  return {
-    entryId: entry.id,
-    type: "user",
-    timestamp: entry.timestamp,
-    text: contentToText(entry.message.content),
-  };
-}
-
-function summarizeSummaryEntry(entry: SessionEntry): SessionOutlineEntry | undefined {
-  if (entry.type !== "branch_summary" && entry.type !== "compaction") {
-    return undefined;
-  }
-
-  return {
-    entryId: entry.id,
-    type: entry.type,
-    timestamp: entry.timestamp,
-    text: String(entry.summary ?? ""),
-  };
-}
-
 function findFirstUserMessage(entries: SessionEntry[]): SessionMessageEntry | undefined {
   return entries.find(isNonEmptyUserMessage);
 }
@@ -1028,11 +1096,4 @@ function stringLength(value: unknown): number {
 
 function measureEntrySize(entry: SessionEntry): number {
   return renderEntryContent(entry, "whole").length;
-}
-
-function indentBlock(value: string, prefix: string): string {
-  return value
-    .split(/\r?\n/)
-    .map((line) => `${prefix}${line}`)
-    .join("\n");
 }

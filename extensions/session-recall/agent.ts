@@ -10,6 +10,7 @@ import {
   type UsageRecord,
 } from "@earendil-works/pi-coding-agent";
 import { type Static, Type } from "typebox";
+import { findProviderError } from "../shared/errors.ts";
 import { resolveAuthenticatedModel } from "../shared/model-resolution.ts";
 import {
   type SessionLineageRow,
@@ -18,22 +19,24 @@ import {
 } from "../shared/session-index/index.ts";
 import { getDefaultSessionRecallRunsDir, type RecallSettings } from "../shared/settings.ts";
 import {
-  buildSessionMap,
   buildSessionMetadata,
   buildSessionNavigationData,
   findBranchesForEntry,
   findSpanForEntry,
+  formatRecallMapResult,
   getEntrySize,
   type RecallReadResult,
   type RecallSearchHitBranch,
   type RecallSearchHitSpan,
   readEntriesFromEntry,
   readProjectAgentsMd,
+  readSessionMap,
   type SessionNavigationData,
 } from "./navigate.ts";
 
 const RECALL_SEARCH_TOOL_NAME = "recall_search";
 const RECALL_READ_TOOL_NAME = "recall_read";
+const RECALL_MAP_TOOL_NAME = "recall_map";
 const PROVIDE_RESULTS_TOOL_NAME = "provide_results";
 const SESSION_RECALL_AGENT_TOOLS = [
   "read",
@@ -42,9 +45,11 @@ const SESSION_RECALL_AGENT_TOOLS = [
   "ls",
   RECALL_SEARCH_TOOL_NAME,
   RECALL_READ_TOOL_NAME,
+  RECALL_MAP_TOOL_NAME,
   PROVIDE_RESULTS_TOOL_NAME,
 ];
 const MAX_SESSION_RECALL_ATTEMPTS = 3;
+const MAX_PROMPT_ROOT_SPANS = 10;
 
 const SESSION_RECALL_NAVIGATION_SYSTEM_PROMPT = `You are an evidence-first session analyst. Your job is to inspect one Pi session, gather the relevant context from its spans and entries, and answer the question below only after verifying the original evidence.
 
@@ -80,6 +85,25 @@ const RECALL_READ_PARAMETERS = Type.Object({
   ),
 });
 
+const RECALL_MAP_PARAMETERS = Type.Object({
+  offset: Type.Optional(
+    Type.Number({
+      description:
+        "0-based span index to start from (default 0). Negative values count back from the end (e.g. -10 returns the last 10 spans).",
+    }),
+  ),
+  limit: Type.Optional(
+    Type.Number({
+      description: "Maximum spans to return (default 40, max 100).",
+    }),
+  ),
+  active_only: Type.Optional(
+    Type.Boolean({
+      description: "When true, return only spans on the active branch.",
+    }),
+  ),
+});
+
 const PROVIDE_RESULTS_PARAMETERS = Type.Object({
   answer: Type.String({
     description: "The final answer to return to the caller, in markdown.",
@@ -100,6 +124,7 @@ const PROVIDE_RESULTS_PARAMETERS = Type.Object({
 
 type RecallSearchParams = Static<typeof RECALL_SEARCH_PARAMETERS>;
 type RecallReadParams = Static<typeof RECALL_READ_PARAMETERS>;
+type RecallMapParams = Static<typeof RECALL_MAP_PARAMETERS>;
 type ProvideResultsArgs = Static<typeof PROVIDE_RESULTS_PARAMETERS>;
 
 interface RecallSearchToolDetails {
@@ -176,7 +201,7 @@ export async function runSessionRecallAgent(params: {
           content: [
             {
               type: "text" as const,
-              text: "Session search is unavailable because the session index could not be opened. Navigate with the Session Map and recall_read instead.",
+              text: "Session search is unavailable because the session index could not be opened. Navigate with recall_map and recall_read instead.",
             },
           ],
           details: { hits: noHits, searchUnavailable } as RecallSearchToolDetails,
@@ -240,6 +265,36 @@ export async function runSessionRecallAgent(params: {
     },
   });
 
+  const recallMapTool = defineTool({
+    name: RECALL_MAP_TOOL_NAME,
+    label: "Inspect target session span map",
+    description:
+      "List conversation spans (topology, forks, active branch, first-user previews, and summary entry ids) with pagination.",
+    promptSnippet: "Inspect target session span map",
+    promptGuidelines: [
+      "Use recall_map when you need session structure, fork/branch topology, compaction/branch-summary entry ids, or when recall_search is unavailable.",
+      "Pass a negative offset (e.g. -10) to inspect the most recent spans.",
+      "Read any compaction or branch_summary entry id via recall_read(entry_id, after: 0).",
+    ],
+    parameters: RECALL_MAP_PARAMETERS,
+    execute: async (_toolCallId, toolParams: RecallMapParams) => {
+      const mapResult = readSessionMap(navigationData, {
+        offset: toolParams.offset,
+        limit: toolParams.limit,
+        activeOnly: toolParams.active_only,
+      });
+      return {
+        content: [
+          {
+            type: "text" as const,
+            text: formatRecallMapResult(mapResult),
+          },
+        ],
+        details: mapResult,
+      };
+    },
+  });
+
   const provideResultsTool = defineTool({
     name: PROVIDE_RESULTS_TOOL_NAME,
     label: "Provide session recall result",
@@ -291,7 +346,7 @@ export async function runSessionRecallAgent(params: {
     modelRuntime: params.modelRuntime,
     ...(thinkingLevel ? { thinkingLevel } : {}),
     tools: SESSION_RECALL_AGENT_TOOLS,
-    customTools: [recallSearchTool, recallReadTool, provideResultsTool],
+    customTools: [recallSearchTool, recallReadTool, recallMapTool, provideResultsTool],
     resourceLoader,
     sessionManager,
   });
@@ -318,6 +373,13 @@ export async function runSessionRecallAgent(params: {
       params.signal?.throwIfAborted();
       if (capturedArguments) {
         break;
+      }
+      // A failed turn carries no refusal to re-prompt: retrying only burns the
+      // remaining attempts and buries the provider's reason behind the generic
+      // fallback answer.
+      const providerError = findProviderError(session.messages);
+      if (providerError) {
+        throw new Error(`Session recall failed: ${providerError}`);
       }
     }
   } finally {
@@ -356,6 +418,15 @@ export async function runSessionRecallAgent(params: {
 export function buildNavigationPrompt(data: SessionNavigationData, question: string): string {
   const metadata = buildSessionMetadata(data);
   const agentsMd = readProjectAgentsMd(data.header.cwd) ?? "<file not found>";
+  const visibleRoots = metadata.rootSpans.slice(0, MAX_PROMPT_ROOT_SPANS);
+  const extraRoots = metadata.rootSpans.length - visibleRoots.length;
+  const rootSpansText =
+    visibleRoots.length === 0
+      ? "none"
+      : `${visibleRoots.map((span) => `(${span.startsAtEntryId}, ${span.endsAtEntryId})`).join(", ")}${extraRoots > 0 ? ` (+${extraRoots} more; use ${RECALL_MAP_TOOL_NAME})` : ""}`;
+  const activeTailText = metadata.activeTailSpan
+    ? `(${metadata.activeTailSpan.startsAtEntryId}, ${metadata.activeTailSpan.endsAtEntryId})`
+    : "none";
 
   return `## Target Session
 session_id: ${metadata.sessionId}
@@ -365,10 +436,18 @@ started_at: ${metadata.startedAt}
 modified_at: ${metadata.modifiedAt}
 entry_count: ${metadata.entryCount}
 message_count: ${metadata.messageCount}
-span_count: ${data.spans.length}
+span_count: ${metadata.spanCount}
+branch_count: ${metadata.branchCount}
+compaction_count: ${metadata.compactionCount}
+active_leaf: ${metadata.activeLeafId ?? "none"}
+active_tail_span: ${activeTailText}
+root_spans: ${rootSpansText}
 
-## Session Map
-${buildSessionMap(data)}
+## Navigation
+- Entry ids are short hex-like ids such as \`1a2b3c4d\`.
+- Pi sessions are trees: rewinds create multiple root-to-leaf conversation branches.
+- Prefer \`${RECALL_SEARCH_TOOL_NAME}\` to locate specific terms, decisions, files, or tool activity, then use \`${RECALL_READ_TOOL_NAME}\` to inspect original entries.
+- Use \`${RECALL_MAP_TOOL_NAME}\` when you need the session's span topology, fork structure, abandoned branches, compaction or branch-summary entry ids, or when search is unavailable.
 
 ## Project AGENTS.md
 \`\`\`\`md

@@ -3,12 +3,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const {
   createAgentSessionMock,
   buildSessionNavigationDataMock,
+  readSessionMapMock,
   promptMock,
   abortMock,
   disposeMock,
 } = vi.hoisted(() => ({
   createAgentSessionMock: vi.fn(),
   buildSessionNavigationDataMock: vi.fn(),
+  readSessionMapMock: vi.fn(),
   promptMock: vi.fn(),
   abortMock: vi.fn(),
   disposeMock: vi.fn(),
@@ -29,7 +31,6 @@ vi.mock("@earendil-works/pi-coding-agent", () => ({
 
 vi.mock("../extensions/session-recall/navigate.ts", () => ({
   buildSessionNavigationData: buildSessionNavigationDataMock,
-  buildSessionMap: () => "(map)",
   buildSessionMetadata: () => ({
     sessionId: "session-1",
     sessionName: "Test Session",
@@ -38,12 +39,20 @@ vi.mock("../extensions/session-recall/navigate.ts", () => ({
     modifiedAt: "2026-01-01T00:00:00.000Z",
     entryCount: 2,
     messageCount: 2,
+    spanCount: 1,
+    branchCount: 1,
+    compactionCount: 0,
+    activeLeafId: "leaf-1",
+    activeTailSpan: { startsAtEntryId: "root-1", endsAtEntryId: "leaf-1" },
+    rootSpans: [{ startsAtEntryId: "root-1", endsAtEntryId: "leaf-1" }],
   }),
   readProjectAgentsMd: () => undefined,
   findBranchesForEntry: () => [],
   findSpanForEntry: () => undefined,
+  formatRecallMapResult: () => "Showing spans 0..0 of 1:",
   getEntrySize: () => 0,
   readEntriesFromEntry: () => ({ entries: [] }),
+  readSessionMap: readSessionMapMock,
 }));
 
 interface CapturedTool {
@@ -51,12 +60,17 @@ interface CapturedTool {
   execute: (toolCallId: string, params: unknown) => Promise<unknown>;
 }
 
-function setupFakeSession(): { getTool: (name: string) => CapturedTool } {
+function setupFakeSession(): {
+  getTool: (name: string) => CapturedTool;
+  messages: Array<Record<string, unknown>>;
+} {
   let customTools: CapturedTool[] = [];
+  const messages: Array<Record<string, unknown>> = [];
   createAgentSessionMock.mockImplementation(async (options: { customTools: CapturedTool[] }) => {
     customTools = options.customTools;
     return {
       session: {
+        messages,
         prompt: promptMock,
         abort: abortMock,
         dispose: disposeMock,
@@ -65,6 +79,7 @@ function setupFakeSession(): { getTool: (name: string) => CapturedTool } {
   });
 
   return {
+    messages,
     getTool(name: string) {
       const tool = customTools.find((candidate) => candidate.name === name);
       if (!tool) {
@@ -106,6 +121,12 @@ beforeEach(() => {
     header: { cwd: "/repo/app" },
     entrySizes: new Map(),
     spans: [],
+  });
+  readSessionMapMock.mockReturnValue({
+    spans: [],
+    totalSpans: 1,
+    offset: 0,
+    activeOnly: false,
   });
   abortMock.mockResolvedValue(undefined);
   promptMock.mockResolvedValue(undefined);
@@ -172,8 +193,12 @@ describe("session_recall abort handling", () => {
   });
 
   it("retries up to three times and returns undefined when no answer is captured", async () => {
-    setupFakeSession();
+    const fake = setupFakeSession();
     const { runSessionRecallAgent } = await import("../extensions/session-recall/agent.ts");
+
+    promptMock.mockImplementation(async () => {
+      fake.messages.push({ role: "assistant", stopReason: "stop" });
+    });
 
     const params = baseParams(undefined);
     const result = await runSessionRecallAgent(params);
@@ -209,5 +234,59 @@ describe("session_recall abort handling", () => {
     expect(promptMock).toHaveBeenCalledTimes(1);
     expect(abortMock).not.toHaveBeenCalled();
     expect(disposeMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("fails fast without retrying when the provider returns an error", async () => {
+    const fake = setupFakeSession();
+    const { runSessionRecallAgent } = await import("../extensions/session-recall/agent.ts");
+
+    promptMock.mockImplementation(async () => {
+      fake.messages.push({
+        role: "assistant",
+        stopReason: "error",
+        errorMessage: "context length exceeded",
+      });
+    });
+
+    await expect(runSessionRecallAgent(baseParams(undefined))).rejects.toThrow(
+      "Session recall failed: context length exceeded",
+    );
+    expect(promptMock).toHaveBeenCalledTimes(1);
+    expect(disposeMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("registers recall_map in the tool allowlist and returns formatted map output", async () => {
+    const fake = setupFakeSession();
+    const { runSessionRecallAgent } = await import("../extensions/session-recall/agent.ts");
+    let mapToolResult: unknown;
+
+    promptMock.mockImplementation(async () => {
+      mapToolResult = await fake.getTool("recall_map").execute("call-map", {
+        offset: -5,
+        limit: 10,
+        active_only: true,
+      });
+      await fake.getTool("provide_results").execute("call-done", {
+        answer: "Done.",
+      });
+    });
+
+    await runSessionRecallAgent(baseParams(undefined));
+
+    expect(createAgentSessionMock.mock.calls[0]?.[0].tools).toContain("recall_map");
+    expect(readSessionMapMock).toHaveBeenCalledWith(expect.anything(), {
+      offset: -5,
+      limit: 10,
+      activeOnly: true,
+    });
+    expect(mapToolResult).toEqual({
+      content: [{ type: "text", text: "Showing spans 0..0 of 1:" }],
+      details: {
+        spans: [],
+        totalSpans: 1,
+        offset: 0,
+        activeOnly: false,
+      },
+    });
   });
 });

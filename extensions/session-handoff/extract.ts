@@ -1,4 +1,4 @@
-import type { AgentMessage, ThinkingLevel } from "@earendil-works/pi-agent-core";
+import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import type {
   Api,
   AssistantMessage,
@@ -23,6 +23,7 @@ import {
   serializeConversation,
 } from "@earendil-works/pi-coding-agent";
 import { type Static, Type } from "typebox";
+import { findProviderError } from "../shared/errors.ts";
 import { getDefaultHandoffRunsDir, type HandoffSettings } from "../shared/settings.ts";
 import { parseTypeBoxValue } from "../shared/typebox.ts";
 import { resolveModelPattern } from "./model.ts";
@@ -276,14 +277,6 @@ async function runHandoffExtractionAgent(
     context: extraction.context,
     ...(debugSessionPath ? { debugSessionPath } : {}),
   };
-}
-
-function findProviderError(messages: readonly AgentMessage[]): string | undefined {
-  const lastAssistant = messages.findLast((message) => message.role === "assistant");
-  if (lastAssistant?.role !== "assistant" || lastAssistant.stopReason !== "error") {
-    return undefined;
-  }
-  return lastAssistant.errorMessage || "the provider returned an error.";
 }
 
 export function assembleHandoffDraft(

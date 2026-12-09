@@ -67,6 +67,48 @@ describe("session recall navigation", () => {
     expect(readResult.entries.map((entry) => entry.entryId)).toEqual(["user-1", "assistant-a"]);
   });
 
+  it("bounds the map of a long session without removing its original entries", () => {
+    const root = testFs.createTempDir();
+    const timestamp = "2026-03-22T00:00:00.000Z";
+    const summary = "Synthetic historical compaction details. ".repeat(1500);
+    const sessionPath = testFs.writeJsonlFile(root, "session.jsonl", [
+      {
+        type: "session",
+        version: 3,
+        id: "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+        timestamp,
+        cwd: root,
+      },
+      {
+        type: "message",
+        id: "root-user",
+        parentId: null,
+        timestamp,
+        message: { role: "user", content: [{ type: "text", text: "Original evidence" }] },
+      },
+      ...Array.from({ length: 60 }, (_, i) => ({
+        type: "compaction",
+        id: `compact-${i}`,
+        parentId: i === 0 ? "root-user" : `compact-${i - 1}`,
+        timestamp,
+        firstKeptEntryId: "root-user",
+        tokensBefore: 100_000,
+        summary,
+      })),
+    ]);
+    const data = loadSessionNavigationData(sessionPath);
+    const map = buildSessionMap(data);
+
+    expect(map.length).toBeLessThan(25_000);
+    expect(map).toContain("Showing 61 of 61 spans");
+    expect(map).toContain("(root-user, root-user)");
+    expect(map).toContain("(compact-59, compact-59) on_active_branch");
+    expect(map).not.toContain("Synthetic historical compaction details.");
+    expect(
+      readEntriesFromEntry(data, { entryId: "root-user", after: 0 }).entries[0]?.content,
+    ).toContain("Original evidence");
+  });
+
   it("preserves conversational entries in previews and truncates tool-heavy entries", () => {
     const root = testFs.createTempDir();
     const longText = "target body ".repeat(300);

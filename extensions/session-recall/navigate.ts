@@ -14,6 +14,7 @@ const MAX_TOOL_RESULT_PREVIEW_CHARS = 300;
 const MAX_TOOL_CALL_ARGUMENT_PREVIEW_CHARS = 300;
 const MAX_ENTRY_RENDER_CHARS = 12_000;
 const MAX_RECALL_READ_RESULT_CHARS = 50 * 1024;
+const MAX_SESSION_MAP_CHARS = 24_000;
 const MAX_AGENTS_MD_CHARS = 20_000;
 
 export interface SessionNavigationData {
@@ -182,7 +183,31 @@ function formatConversationSpans(spans: ConversationSpan[]): string {
     return "No conversation spans found.";
   }
 
-  return spans.map(formatConversationSpan).join("\n\n");
+  const blocks: string[] = [];
+  let chars = 0;
+  for (const span of spans) {
+    const block = formatConversationSpan(span);
+    chars += block.length + 2;
+    if (chars > MAX_SESSION_MAP_CHARS) return formatCompactConversationSpans(spans);
+    blocks.push(block);
+  }
+  return blocks.join("\n\n");
+}
+
+function formatCompactConversationSpans(spans: ConversationSpan[]): string {
+  const rows: string[] = [];
+  let chars = 0;
+  const recent = [...spans].sort((a, b) => b.lastActivityAt.localeCompare(a.lastActivityAt));
+  for (const span of recent) {
+    const row = `- (${span.startsAtEntryId}, ${span.endsAtEntryId})${span.isActive ? " on_active_branch" : ""}; ${span.entryCount} entries; ${span.lastActivityAt}`;
+    if (chars + row.length + 1 > MAX_SESSION_MAP_CHARS - 256) break;
+    rows.push(row);
+    chars += row.length + 1;
+  }
+  return [
+    `Showing ${rows.length} of ${spans.length} spans (most recent first, previews omitted). Use recall_search across the session, then recall_read for original entries.`,
+    ...rows,
+  ].join("\n");
 }
 
 function formatConversationSpan(span: ConversationSpan): string {

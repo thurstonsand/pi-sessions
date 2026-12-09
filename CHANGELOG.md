@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- `session_recall` no longer overflows the context window on long sessions with many compactions or large opening prompts. Instead of inlining every span and compaction summary into turn 1, the reader starts with a compact overview and inspects spans on demand via `recall_map` ([#97](https://github.com/thurstonsand/pi-sessions/pull/97), thanks [@gpicron](https://github.com/gpicron)).
+- `session_recall` now surfaces provider errors immediately instead of retrying three times into a generic fallback answer.
+
 ## [0.25.0] - 2026-12-03
 
 - **Pi RPC mode and T3 Code** - `/title`, `/session-index`, and handoff children now work when Pi runs under an RPC host such as T3 Code.

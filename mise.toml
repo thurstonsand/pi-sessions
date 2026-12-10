@@ -14,7 +14,7 @@ enter = "mise bootstrap --yes --quiet"
 [tools]
 hk = "2.15.0"
 # hk's check and fix hooks run jactionlint, which runs shellcheck over every `run:` script
-"aqua:jdx/jactionlint" = "2.7.0"
+"aqua:jdx/jactionlint" = "2.7.1"
 node = "26.15.0"
 shellcheck = "0.12.0"
 

@@ -71,13 +71,27 @@
       "rangeStrategy": "update-lockfile"
     },
     {
+      "description": "Match .npmrc's release-age exemptions for agent harnesses, their platform packages, and first-party packages.",
+      "matchPackageNames": [
+        "@anthropic-ai/claude-code*",
+        "@anthropic-ai/claude-agent-sdk*",
+        "@openai/codex*",
+        "@thurstonsand/**",
+        "pi-sessions",
+        "doppelclaude",
+        "http-doppelclaude",
+        "pi-doppelclaude"
+      ],
+      "minimumReleaseAge": null
+    },
+    {
       "description": "Pi's docs/packages.md has a package declare the packages Pi provides as peerDependencies at \"*\", so it loads in whichever Pi hosts it. Renovate leaves those peers alone; the devDependencies carry the Pi the package is built against.",
       "matchPackageNames": ["@earendil-works/**", "typebox"],
       "matchDepTypes": ["peerDependencies"],
       "enabled": false
     },
     {
-      "description": "Node is pinned exactly wherever it is requested (mise, actions/setup-node, container images), so one PR moves every copy together, and it merges itself once every check passes so all repos move to a new Node within hours of each other. GitHub's own auto-merge is off here, so Renovate merges it. After the per-manager groups, so it overrides them.",
+      "description": "mise.toml is the single exact Node pin; actions/setup-node reads it. Renovate merges the age-gated Node update once every check passes. This rule overrides the per-manager groups.",
       "matchDepNames": ["node"],
       "groupName": "Node",
       "automerge": true,

@@ -17,6 +17,8 @@ export function createFakeExtensionApi(): ExtensionAPI {
   return {
     on: vi.fn(),
     registerTool: vi.fn(),
+    registerPendingNamespace: vi.fn(),
+    getPendingNamespaces: vi.fn().mockReturnValue([]),
     registerToolRenderer: vi.fn(),
     registerCommand: vi.fn(),
     registerShortcut: vi.fn(),

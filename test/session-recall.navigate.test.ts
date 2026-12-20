@@ -8,9 +8,11 @@ import {
   findSpanForEntry,
   formatRecallMapResult,
   getEntrySize,
+  grepEntries,
   loadSessionNavigationData,
-  readEntriesFromEntry,
+  readEntry,
   readSessionMap,
+  skimEntries,
 } from "../extensions/session-recall/navigate.ts";
 import { createTestFilesystem } from "./test-helpers.ts";
 
@@ -62,7 +64,7 @@ describe("session recall navigation", () => {
 
     const data = loadSessionNavigationData(sessionPath);
     const branches = findBranchesForEntry(data, "user-1");
-    const readResult = readEntriesFromEntry(data, {
+    const readResult = skimEntries(data, {
       entryId: "user-1",
       toEntryId: "assistant-a",
     });
@@ -74,7 +76,7 @@ describe("session recall navigation", () => {
     expect(readResult.entries.map((entry) => entry.entryId)).toEqual(["user-1", "assistant-a"]);
   });
 
-  it("preserves conversational entries in previews and truncates tool-heavy entries", () => {
+  it("skims conversation text in full and points shortened tool output at recall_read", () => {
     const root = testFs.createTempDir();
     const longText = "target body ".repeat(300);
     const sessionPath = testFs.writeJsonlFile(root, "session.jsonl", [
@@ -109,29 +111,122 @@ describe("session recall navigation", () => {
         id: "leaf",
         parentId: "long-tool-result",
         timestamp: "2026-03-22T00:00:03.000Z",
-        message: { role: "assistant", content: [{ type: "text", text: "Done" }] },
+        message: {
+          role: "assistant",
+          content: [
+            { type: "text", text: "Done" },
+            { type: "toolCall", id: "call-2", name: "bash", arguments: { command: "ls" } },
+          ],
+        },
       },
     ]);
 
     const data = loadSessionNavigationData(sessionPath);
-    const preview = readEntriesFromEntry(data, { entryId: "long-user", after: 1 });
-    const full = readEntriesFromEntry(data, {
-      entryId: "long-tool-result",
-      after: 0,
-      toolOutput: "whole",
-    });
-    const userPreview = preview.entries.find((entry) => entry.entryId === "long-user");
-    const toolPreview = preview.entries.find((entry) => entry.entryId === "long-tool-result");
+    const [user, tool, leaf] = skimEntries(data, { entryId: "long-user", after: 2 }).entries;
+    const fullTool = readEntry(data, { entryId: "long-tool-result" });
 
-    expect(userPreview?.toolOutput).toBe("trimmed");
-    expect(userPreview?.truncated).toBe(false);
-    expect(toolPreview?.toolOutput).toBe("trimmed");
-    expect(toolPreview?.truncated).toBe(false);
-    expect(toolPreview?.content).toContain("preview:");
-    expect(toolPreview?.content.length).toBeLessThan(userPreview?.content.length ?? 0);
-    expect(full.entries[0]?.toolOutput).toBe("whole");
-    expect(full.entries[0]?.truncated).toBe(false);
-    expect(full.entries[0]?.content.length).toBeGreaterThan(toolPreview?.content.length ?? 0);
+    expect(user?.content).toBe(readEntry(data, { entryId: "long-user" }).content);
+    expect(user?.content).toContain(longText.trim());
+    expect(leaf?.content).toBe(
+      '[Assistant]: Done\n\n[Assistant tool calls]:\n- bash({"command":"ls"})',
+    );
+    expect(user?.content).not.toContain("Shortened preview");
+    expect(tool?.content).toContain("preview:");
+    expect(tool?.content).not.toContain(longText);
+    expect(tool?.content).toMatch(
+      /\[Shortened preview\. Use recall_read entry_id=long-tool-result for full content\.\]$/,
+    );
+    expect(fullTool.content).toContain(`content:\n${longText.trim()}`);
+  });
+
+  it("reads one entry in full past Pi's read limit, at lines recall_grep finds", () => {
+    const root = testFs.createTempDir();
+    const singleLine = `${"a".repeat(20_000)}TAILMARK`;
+    const manyLines = Array.from({ length: 3000 }, (_, index) => `line-${index + 1}`).join("\n");
+    const overlongLine = `${"b".repeat(120_000)}TAILMARK`;
+    const toolResult = (id: string, parentId: string | null, text: string) => ({
+      type: "message",
+      id,
+      parentId,
+      timestamp: "2026-03-22T00:00:01.000Z",
+      message: {
+        role: "toolResult",
+        toolName: "read",
+        toolCallId: id,
+        isError: false,
+        content: [{ type: "text", text }],
+      },
+    });
+    const sessionPath = testFs.writeJsonlFile(root, "session.jsonl", [
+      {
+        type: "session",
+        version: 3,
+        id: "dddddddd-dddd-dddd-dddd-dddddddddddd",
+        timestamp: "2026-03-22T00:00:00.000Z",
+        cwd: root,
+      },
+      toolResult("aa", null, singleLine),
+      toolResult("many", "aa", manyLines),
+      toolResult("overlong", "many", overlongLine),
+    ]);
+    const data = loadSessionNavigationData(sessionPath);
+
+    function readWholeEntry(entryId: string): string[] {
+      const pages: string[] = [];
+      let offset: number | undefined;
+      do {
+        const content = readEntry(data, { entryId, offset }).content;
+        const next = /Use offset=(\d+) to continue\.\]$/.exec(content);
+        pages.push(next ? content.slice(0, content.lastIndexOf("\n\n[")) : content);
+        offset = next ? Number(next[1]) : undefined;
+      } while (offset !== undefined && pages.length < 10);
+      return pages;
+    }
+
+    expect(readWholeEntry("aa")).toEqual([expect.stringContaining(singleLine)]);
+
+    const manyPages = readWholeEntry("many");
+    expect(manyPages).toHaveLength(2);
+    expect(manyPages.join("\n").endsWith(`content:\n${manyLines}`)).toBe(true);
+
+    const overlongPages = readWholeEntry("overlong");
+    expect(overlongPages.length).toBeGreaterThan(1);
+    expect(overlongPages.join("\n").replaceAll("\n", "")).toContain(overlongLine);
+
+    expect(readEntry(data, { entryId: "many", offset: 5, limit: 2 }).content).toBe(
+      "line-1\nline-2\n\n[2998 more lines in entry. Use offset=7 to continue.]",
+    );
+
+    function readLineAt(match: string): string {
+      const [, entryId, line] = /^(\w+):(\d+): /.exec(match) ?? [];
+      return readEntry(data, { entryId: entryId ?? "", offset: Number(line), limit: 1 }).content;
+    }
+    const lineMatch = grepEntries(data, { pattern: "line-2500", literal: true }).output;
+    expect(lineMatch).toBe("many:2504: line-2500");
+    expect(readLineAt(lineMatch)).toBe(
+      "line-2500\n\n[500 more lines in entry. Use offset=2505 to continue.]",
+    );
+
+    const [tailOutput, tailNotice] = grepEntries(data, { pattern: "TAILMARK" }).output.split(
+      "\n\n",
+    );
+    expect(tailNotice).toBe("[Some lines truncated. Use recall_read to see full lines]");
+    const tailMatches = (tailOutput ?? "").split("\n");
+    expect(tailMatches.map((match) => match.split(":")[0])).toEqual(["aa", "overlong"]);
+    expect(readLineAt(tailMatches[1] ?? "")).toContain("TAILMARK");
+
+    expect(grepEntries(data, { pattern: "line-10$", entryId: "many", context: 1 }).output).toBe(
+      "many-13- line-9\nmany:14: line-10\nmany-15- line-11",
+    );
+    expect(grepEntries(data, { pattern: "^line-", limit: 2 }).output).toBe(
+      "many:5: line-1\nmany:6: line-2\n\n[2 matches limit reached. Use limit=4 for more, or refine pattern]",
+    );
+    expect(grepEntries(data, { pattern: "line-2999", limit: 1 }).output).toBe(
+      "many:3003: line-2999",
+    );
+    expect(grepEntries(data, { pattern: "line-1.", literal: true }).output).toBe(
+      "No matches found",
+    );
   });
 
   it("builds a session map from conversation spans", () => {
@@ -278,27 +373,27 @@ describe("session recall navigation", () => {
     ]);
 
     expect(
-      readEntriesFromEntry(data, {
+      skimEntries(data, {
         entryId: "branch-summary",
         toEntryId: "branch-b-user",
       }).entries.map((entry) => entry.entryId),
     ).toEqual(["branch-summary", "branch-b-user"]);
     expect(
-      readEntriesFromEntry(data, {
+      skimEntries(data, {
         entryId: "branch-summary",
         after: 1,
       }).entries.map((entry) => entry.entryId),
     ).toEqual(["branch-summary", "branch-b-user"]);
     expect(
-      readEntriesFromEntry(data, {
+      skimEntries(data, {
         entryId: "branch-a-user",
         after: 1,
       }).entries.map((entry) => entry.entryId),
     ).toEqual(["branch-a-user", "branch-a-leaf"]);
-    expect(() => readEntriesFromEntry(data, { entryId: "branch-summary" })).toThrow(
-      "requires to, before, or after",
-    );
-    expect(() => readEntriesFromEntry(data, { entryId: "branch-summary", after: 2 })).toThrow(
+    expect(
+      skimEntries(data, { entryId: "branch-summary" }).entries.map((entry) => entry.entryId),
+    ).toEqual(["branch-summary", "branch-b-user"]);
+    expect(() => skimEntries(data, { entryId: "branch-summary", after: 2 })).toThrow(
       "crosses span boundary",
     );
   });
@@ -356,12 +451,10 @@ describe("session recall navigation", () => {
       size: summary.length,
     });
 
-    expect(
-      readEntriesFromEntry(data, { entryId: "root-user", after: 0 }).entries[0]?.content,
-    ).toContain("Original evidence.");
-    expect(
-      readEntriesFromEntry(data, { entryId: "compact-59", after: 0 }).entries[0]?.content,
-    ).toContain("Synthetic historical compaction details.");
+    expect(readEntry(data, { entryId: "root-user" }).content).toContain("Original evidence.");
+    expect(readEntry(data, { entryId: "compact-59" }).content).toContain(
+      "Synthetic historical compaction details.",
+    );
   });
 
   it("handles pre-span metadata entries and enforces span start boundaries", () => {
@@ -418,7 +511,7 @@ describe("session recall navigation", () => {
       entriesBefore: 0,
       entriesAfter: 0,
     });
-    expect(() => readEntriesFromEntry(data, { entryId: "user-1", before: 1 })).toThrow(
+    expect(() => skimEntries(data, { entryId: "user-1", before: 1 })).toThrow(
       "crosses span boundary",
     );
     expect(getEntrySize(data, "user-1")).toBe("[User]: Hello".length);
@@ -535,7 +628,7 @@ describe("session recall navigation", () => {
       entriesBefore: 0,
       entriesAfter: 0,
     });
-    expect(readEntriesFromEntry(data, { entryId: "root-user", after: 0 }).entries[0]?.content).toBe(
+    expect(skimEntries(data, { entryId: "root-user", after: 0 }).entries[0]?.content).toBe(
       "[User]: Deep root",
     );
   });

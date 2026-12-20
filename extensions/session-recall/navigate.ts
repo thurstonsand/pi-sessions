@@ -2,19 +2,23 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import type { AssistantMessage, ToolResultMessage } from "@earendil-works/pi-ai";
 import {
+  DEFAULT_MAX_BYTES,
+  formatSize,
   type SessionEntry,
   type SessionHeader,
   SessionManager,
   type SessionMessageEntry,
+  truncateHead,
+  truncateLine,
 } from "@earendil-works/pi-coding-agent";
 import { HANDOFF_KICKOFF_CUSTOM_TYPE } from "../session-handoff/kickoff.ts";
 import { contentToText, isRecord, truncateBlock, truncateInline } from "../shared/text.ts";
 
+const MAX_SPAN_USER_PREVIEW_CHARS = 200;
 const MAX_TOOL_RESULT_PREVIEW_CHARS = 300;
 const MAX_TOOL_CALL_ARGUMENT_PREVIEW_CHARS = 300;
-const MAX_SPAN_USER_PREVIEW_CHARS = 200;
-const MAX_ENTRY_RENDER_CHARS = 12_000;
-const MAX_RECALL_READ_RESULT_CHARS = 50 * 1024;
+const MAX_RECALL_SKIM_RESULT_CHARS = 50 * 1024;
+const DEFAULT_RECALL_GREP_LIMIT = 100;
 const MAX_RECALL_MAP_RESULT_CHARS = 32 * 1024;
 const DEFAULT_RECALL_MAP_LIMIT = 40;
 const MAX_RECALL_MAP_LIMIT = 100;
@@ -75,21 +79,16 @@ export interface RecallMapResult {
   activeOnly: boolean;
 }
 
-export type RecallToolOutput = "trimmed" | "whole";
-
-export interface RecallReadEntry {
+export interface RecallEntryContent {
   entryId: string;
   type: string;
   timestamp: string;
-  toEntryId: string;
-  toolOutput: RecallToolOutput;
   size: number;
   content: string;
-  truncated: boolean;
 }
 
-export interface RecallReadResult {
-  entries: RecallReadEntry[];
+export interface RecallSkimResult {
+  entries: RecallEntryContent[];
   nextEntryId?: string | undefined;
   toEntryId: string;
 }
@@ -336,26 +335,22 @@ export function readProjectAgentsMd(cwd: string): string | undefined {
   return truncateBlock(readFileSync(agentsPath, "utf8"), MAX_AGENTS_MD_CHARS).text;
 }
 
-export function readEntriesFromEntry(
+export function skimEntries(
   data: SessionNavigationData,
   params: {
     entryId: string;
     before?: number | undefined;
     after?: number | undefined;
     toEntryId?: string | undefined;
-    toolOutput?: RecallToolOutput | undefined;
   },
-): RecallReadResult {
+): RecallSkimResult {
   const anchor = data.entryById.get(params.entryId);
   if (!anchor) {
     throw new Error(`Entry not found: ${params.entryId}`);
   }
 
-  if (params.before === undefined && params.after === undefined && !params.toEntryId) {
-    throw new Error("recall_read requires to, before, or after.");
-  }
   if (params.toEntryId && (params.before !== undefined || params.after !== undefined)) {
-    throw new Error("recall_read accepts either to or before/after, not both.");
+    throw new Error("recall_skim accepts either to or before/after, not both.");
   }
 
   const toEntryId = resolveToEntryId(data, anchor, params.toEntryId);
@@ -373,19 +368,136 @@ export function readEntriesFromEntry(
     after: params.after,
   });
   assertReadStaysWithinSpan(data, anchor, readRange, params.toEntryId);
-  const toolOutput = params.toolOutput ?? "trimmed";
   const requestedEntries = pathEntries.slice(readRange.startIndex, readRange.endIndex + 1);
-  const page = renderReadPage(data, requestedEntries, toEntryId, toolOutput);
+  const entries = renderSkimPage(data, requestedEntries);
   const nextEntry =
-    page.entries.length < requestedEntries.length
-      ? requestedEntries[page.entries.length]
-      : undefined;
+    entries.length < requestedEntries.length ? requestedEntries[entries.length] : undefined;
 
   return {
-    toEntryId,
+    toEntryId: requestedEntries.at(-1)?.id ?? toEntryId,
     nextEntryId: nextEntry?.id,
-    entries: page.entries,
+    entries,
   };
+}
+
+export function readEntry(
+  data: SessionNavigationData,
+  params: { entryId: string; offset?: number | undefined; limit?: number | undefined },
+): RecallEntryContent {
+  const entry = requireEntry(data, params.entryId);
+  const rendered = renderEntryContent(entry, "full");
+  data.entrySizes.set(entry.id, rendered.length);
+  const offset = params.offset ?? 1;
+  const lines = selectLines(rendered, offset, params.limit);
+  if (lines.startLine >= lines.totalLines) {
+    throw new Error(
+      `Offset ${offset} is beyond end of entry ${entry.id} (${lines.totalLines} lines total)`,
+    );
+  }
+
+  const { truncation } = lines;
+  let content = truncation.content;
+  if (truncation.truncated) {
+    const endLineDisplay = offset + truncation.outputLines - 1;
+    const byteLimit =
+      truncation.truncatedBy === "bytes" ? ` (${formatSize(DEFAULT_MAX_BYTES)} limit)` : "";
+    content += `\n\n[Showing lines ${offset}-${endLineDisplay} of ${lines.totalLines}${byteLimit}. Use offset=${endLineDisplay + 1} to continue.]`;
+  } else if (lines.endLine < lines.totalLines) {
+    content += `\n\n[${lines.totalLines - lines.endLine} more lines in entry. Use offset=${lines.endLine + 1} to continue.]`;
+  }
+
+  return {
+    entryId: entry.id,
+    type: entry.type,
+    timestamp: entry.timestamp,
+    size: rendered.length,
+    content,
+  };
+}
+
+export function grepEntries(
+  data: SessionNavigationData,
+  params: {
+    pattern: string;
+    entryId?: string | undefined;
+    ignoreCase?: boolean | undefined;
+    literal?: boolean | undefined;
+    context?: number | undefined;
+    limit?: number | undefined;
+  },
+): { output: string; matchCount: number } {
+  const source = params.literal ? escapeRegExp(params.pattern) : params.pattern;
+  const regex = new RegExp(source, params.ignoreCase ? "i" : "");
+  const limit = params.limit ?? DEFAULT_RECALL_GREP_LIMIT;
+  const context = params.context ?? 0;
+  const entries = params.entryId
+    ? [requireEntry(data, params.entryId)]
+    : Array.from(data.entryById.values());
+
+  const outputLines: string[] = [];
+  let matchCount = 0;
+  let limitReached = false;
+  let linesTruncated = false;
+  for (const entry of entries) {
+    const lines = splitEntryLines(renderEntryContent(entry, "full"));
+    const matches: number[] = [];
+    for (const [index, line] of lines.entries()) {
+      if (!regex.test(line)) continue;
+      if (matchCount === limit) {
+        limitReached = true;
+        break;
+      }
+      matches.push(index);
+      matchCount += 1;
+    }
+
+    const matched = new Set(matches);
+    let nextUnshown = 0;
+    for (const match of matches) {
+      const end = Math.min(lines.length - 1, match + context);
+      for (let index = Math.max(nextUnshown, match - context); index <= end; index += 1) {
+        const { text, wasTruncated } = truncateLine(lines[index] ?? "");
+        linesTruncated ||= wasTruncated;
+        const separator = matched.has(index) ? ":" : "-";
+        outputLines.push(`${entry.id}${separator}${index + 1}${separator} ${text}`);
+      }
+      nextUnshown = end + 1;
+    }
+    if (limitReached) break;
+  }
+
+  if (matchCount === 0) {
+    return { output: "No matches found", matchCount };
+  }
+
+  const truncation = truncateHead(outputLines.join("\n"), { maxLines: Number.MAX_SAFE_INTEGER });
+  const notices: string[] = [];
+  if (limitReached) {
+    notices.push(
+      `${limit} matches limit reached. Use limit=${limit * 2} for more, or refine pattern`,
+    );
+  }
+  if (truncation.truncated) {
+    notices.push(`${formatSize(DEFAULT_MAX_BYTES)} limit reached`);
+  }
+  if (linesTruncated) {
+    notices.push("Some lines truncated. Use recall_read to see full lines");
+  }
+  const output =
+    notices.length > 0 ? `${truncation.content}\n\n[${notices.join(". ")}]` : truncation.content;
+  return { output, matchCount };
+}
+
+function requireEntry(data: SessionNavigationData, entryId: string): SessionEntry {
+  const entry = data.entryById.get(entryId);
+  if (!entry) {
+    throw new Error(`Entry not found: ${entryId}`);
+  }
+  return entry;
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 export function getEntrySize(data: SessionNavigationData, entryId: string): number {
@@ -861,7 +973,7 @@ function assertReadStaysWithinSpan(
 
   if (readRange.startIndex < location.startIndex || readRange.endIndex > location.endIndex) {
     throw new Error(
-      `recall_read context crosses span boundary from ${anchor.id}. Pass ${location.span.endsAtEntryId} or another descendant entry id as to to read across spans.`,
+      `recall_skim context crosses span boundary from ${anchor.id}. Pass ${location.span.endsAtEntryId} or another descendant entry id as to to read across spans.`,
     );
   }
 }
@@ -883,19 +995,17 @@ function normalizeContextCount(value: number | undefined): number {
   return Math.max(0, Math.min(100, Math.trunc(value)));
 }
 
-function renderReadPage(
+function renderSkimPage(
   data: SessionNavigationData,
   entries: SessionEntry[],
-  toEntryId: string,
-  toolOutput: RecallToolOutput,
-): { entries: RecallReadEntry[] } {
-  const renderedEntries: RecallReadEntry[] = [];
+): RecallEntryContent[] {
+  const renderedEntries: RecallEntryContent[] = [];
   let renderedSize = 0;
 
   for (const entry of entries) {
-    const renderedEntry = renderReadEntry(data, entry, toEntryId, toolOutput);
+    const renderedEntry = renderSkimEntry(data, entry);
     const nextSize = renderedSize + renderedEntry.content.length;
-    if (renderedEntries.length > 0 && nextSize > MAX_RECALL_READ_RESULT_CHARS) {
+    if (renderedEntries.length > 0 && nextSize > MAX_RECALL_SKIM_RESULT_CHARS) {
       break;
     }
 
@@ -903,34 +1013,74 @@ function renderReadPage(
     renderedSize = nextSize;
   }
 
-  return { entries: renderedEntries };
+  return renderedEntries;
 }
 
-function renderReadEntry(
-  data: SessionNavigationData,
-  entry: SessionEntry,
-  toEntryId: string,
-  toolOutput: RecallToolOutput,
-): RecallReadEntry {
-  const rendered = renderEntryContent(entry, toolOutput);
-  let size: number;
-  if (toolOutput === "whole") {
-    size = rendered.length;
-    data.entrySizes.set(entry.id, size);
-  } else {
-    size = getEntrySize(data, entry.id);
+function renderSkimEntry(data: SessionNavigationData, entry: SessionEntry): RecallEntryContent {
+  const preview = renderEntryContent(entry, "preview");
+  const full = renderEntryContent(entry, "full");
+  data.entrySizes.set(entry.id, full.length);
+  const { truncation, totalLines } = selectLines(preview, 1, undefined);
+  const readHint = `Use recall_read entry_id=${entry.id} for full content.`;
+  let content = truncation.content;
+  if (truncation.truncated) {
+    content += `\n\n[Showing lines 1-${truncation.outputLines} of ${totalLines}. ${readHint}]`;
+  } else if (preview !== full) {
+    content += `\n\n[Shortened preview. ${readHint}]`;
   }
-  const truncated = truncateBlock(rendered, MAX_ENTRY_RENDER_CHARS);
+
   return {
     entryId: entry.id,
     type: entry.type,
     timestamp: entry.timestamp,
-    toEntryId,
-    toolOutput,
-    size,
-    content: truncated.text,
-    truncated: truncated.truncated,
+    size: full.length,
+    content,
   };
+}
+
+function selectLines(rendered: string, offset: number, limit: number | undefined) {
+  const allLines = splitEntryLines(rendered);
+  const startLine = offset - 1;
+  const endLine =
+    limit === undefined ? allLines.length : Math.min(startLine + limit, allLines.length);
+  return {
+    startLine,
+    endLine,
+    totalLines: allLines.length,
+    truncation: truncateHead(allLines.slice(startLine, endLine).join("\n")),
+  };
+}
+
+// Lines are numbered the same way for recall_read and recall_grep. Pi points an over-long line
+// at bash, which the reader lacks, so such lines are split into segments that each fit Pi's byte
+// limit and count as lines.
+function splitEntryLines(rendered: string): string[] {
+  return rendered.split("\n").flatMap(splitOverlongLine);
+}
+
+// A UTF-16 code unit encodes to at most 3 UTF-8 bytes.
+const MAX_LINE_SEGMENT_CHARS = Math.floor(DEFAULT_MAX_BYTES / 3);
+
+function splitOverlongLine(line: string): string[] {
+  if (Buffer.byteLength(line, "utf-8") <= DEFAULT_MAX_BYTES) {
+    return [line];
+  }
+
+  const segments: string[] = [];
+  let start = 0;
+  while (start < line.length) {
+    let end = Math.min(start + MAX_LINE_SEGMENT_CHARS, line.length);
+    if (end < line.length && isHighSurrogate(line.charCodeAt(end - 1))) {
+      end -= 1;
+    }
+    segments.push(line.slice(start, end));
+    start = end;
+  }
+  return segments;
+}
+
+function isHighSurrogate(code: number): boolean {
+  return code >= 0xd800 && code <= 0xdbff;
 }
 
 function findFirstUserMessage(entries: SessionEntry[]): SessionMessageEntry | undefined {
@@ -946,9 +1096,11 @@ function isNonEmptyUserMessage(entry: SessionEntry): entry is SessionMessageEntr
   );
 }
 
-function renderEntryContent(entry: SessionEntry, toolOutput: RecallToolOutput = "whole"): string {
+type EntryDetail = "preview" | "full";
+
+function renderEntryContent(entry: SessionEntry, detail: EntryDetail): string {
   if (entry.type === "message") {
-    return renderMessageEntry(entry, toolOutput);
+    return renderMessageEntry(entry, detail);
   }
   if (entry.type === "custom_message") {
     const label = entry.customType === HANDOFF_KICKOFF_CUSTOM_TYPE ? "Handoff kickoff" : "Custom";
@@ -963,7 +1115,7 @@ function renderEntryContent(entry: SessionEntry, toolOutput: RecallToolOutput = 
   return JSON.stringify(entry, null, 2);
 }
 
-function renderMessageEntry(entry: SessionMessageEntry, toolOutput: RecallToolOutput): string {
+function renderMessageEntry(entry: SessionMessageEntry, detail: EntryDetail): string {
   const { message } = entry;
   switch (message.role) {
     case "user": {
@@ -971,9 +1123,9 @@ function renderMessageEntry(entry: SessionMessageEntry, toolOutput: RecallToolOu
       return text ? `[User]: ${text}` : "[User]";
     }
     case "assistant":
-      return renderAssistantMessage(message, toolOutput);
+      return renderAssistantMessage(message, detail);
     case "toolResult":
-      return renderToolResultMessage(message, toolOutput);
+      return renderToolResultMessage(message, detail);
     case "custom":
       return `[Custom]: ${contentToText(message.content)}`;
     case "bashExecution":
@@ -983,7 +1135,7 @@ function renderMessageEntry(entry: SessionMessageEntry, toolOutput: RecallToolOu
   }
 }
 
-function renderAssistantMessage(message: AssistantMessage, toolOutput: RecallToolOutput): string {
+function renderAssistantMessage(message: AssistantMessage, detail: EntryDetail): string {
   const content = Array.isArray(message.content) ? message.content : [];
   const textParts: string[] = [];
   let hasThinkingBlock = false;
@@ -999,14 +1151,14 @@ function renderAssistantMessage(message: AssistantMessage, toolOutput: RecallToo
         thinkingParts.push(block.thinking);
       }
     } else if (isRecord(block) && block.type === "toolCall") {
-      toolCalls.push(renderToolCall(block, toolOutput));
+      toolCalls.push(renderToolCall(block, detail));
     }
   }
 
   const parts: string[] = [];
   if (hasThinkingBlock) {
     parts.push(
-      toolOutput === "trimmed" || thinkingParts.length === 0
+      detail === "preview" || thinkingParts.length === 0
         ? "[Assistant thinking]: thinking…"
         : `[Assistant thinking]: ${thinkingParts.join("\n")}`,
     );
@@ -1020,10 +1172,10 @@ function renderAssistantMessage(message: AssistantMessage, toolOutput: RecallToo
   return parts.join("\n\n");
 }
 
-function renderToolResultMessage(message: ToolResultMessage, toolOutput: RecallToolOutput): string {
+function renderToolResultMessage(message: ToolResultMessage, detail: EntryDetail): string {
   const toolName = message.toolName ?? "unknown";
   const content = contentToText(message.content);
-  if (toolOutput === "trimmed") {
+  if (detail === "preview" && content.length > MAX_TOOL_RESULT_PREVIEW_CHARS) {
     return [
       `[Tool result]`,
       `tool: ${toolName}`,
@@ -1042,11 +1194,12 @@ function renderToolResultMessage(message: ToolResultMessage, toolOutput: RecallT
   ].join("\n");
 }
 
-function renderToolCall(block: Record<string, unknown>, toolOutput: RecallToolOutput): string {
+function renderToolCall(block: Record<string, unknown>, detail: EntryDetail): string {
   const name = typeof block.name === "string" ? block.name : "unknown";
   const args = isRecord(block.arguments) ? block.arguments : {};
-  if (toolOutput === "whole") {
-    return `${name}(${safeJsonStringify(args)})`;
+  const full = `${name}(${safeJsonStringify(args)})`;
+  if (detail === "full" || full.length <= MAX_TOOL_CALL_ARGUMENT_PREVIEW_CHARS) {
+    return full;
   }
 
   if (name === "edit") {
@@ -1095,5 +1248,5 @@ function stringLength(value: unknown): number {
 }
 
 function measureEntrySize(entry: SessionEntry): number {
-  return renderEntryContent(entry, "whole").length;
+  return renderEntryContent(entry, "full").length;
 }

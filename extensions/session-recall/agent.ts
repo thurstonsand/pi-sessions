@@ -25,16 +25,21 @@ import {
   findSpanForEntry,
   formatRecallMapResult,
   getEntrySize,
-  type RecallReadResult,
+  grepEntries,
+  type RecallEntryContent,
   type RecallSearchHitBranch,
   type RecallSearchHitSpan,
-  readEntriesFromEntry,
+  type RecallSkimResult,
+  readEntry,
   readProjectAgentsMd,
   readSessionMap,
   type SessionNavigationData,
+  skimEntries,
 } from "./navigate.ts";
 
 const RECALL_SEARCH_TOOL_NAME = "recall_search";
+const RECALL_GREP_TOOL_NAME = "recall_grep";
+const RECALL_SKIM_TOOL_NAME = "recall_skim";
 const RECALL_READ_TOOL_NAME = "recall_read";
 const RECALL_MAP_TOOL_NAME = "recall_map";
 const PROVIDE_RESULTS_TOOL_NAME = "provide_results";
@@ -44,6 +49,8 @@ const SESSION_RECALL_AGENT_TOOLS = [
   "find",
   "ls",
   RECALL_SEARCH_TOOL_NAME,
+  RECALL_GREP_TOOL_NAME,
+  RECALL_SKIM_TOOL_NAME,
   RECALL_READ_TOOL_NAME,
   RECALL_MAP_TOOL_NAME,
   PROVIDE_RESULTS_TOOL_NAME,
@@ -65,23 +72,60 @@ const RECALL_SEARCH_PARAMETERS = Type.Object({
     description:
       "Use plain adjacent terms for normal search within the target session. Supports quoted phrases, AND/OR/NOT, parentheses, and -term negation when matching needs to be stricter.",
   }),
-  limit: Type.Optional(Type.Number({ description: "Maximum hits to return." })),
+  limit: Type.Optional(
+    Type.Number({ description: "Maximum number of hits to return (default: 50)" }),
+  ),
+});
+
+const RECALL_GREP_PARAMETERS = Type.Object({
+  pattern: Type.String({ description: "Search pattern (regex or literal string)" }),
+  entry_id: Type.Optional(
+    Type.String({ description: "Entry to search (default: every entry in the session)" }),
+  ),
+  ignore_case: Type.Optional(
+    Type.Boolean({ description: "Case-insensitive search (default: false)" }),
+  ),
+  literal: Type.Optional(
+    Type.Boolean({
+      description: "Treat pattern as literal string instead of regex (default: false)",
+    }),
+  ),
+  context: Type.Optional(
+    Type.Integer({
+      minimum: 0,
+      description: "Number of lines to show before and after each match (default: 0)",
+    }),
+  ),
+  limit: Type.Optional(
+    Type.Integer({ minimum: 1, description: "Maximum number of matches to return (default: 100)" }),
+  ),
+});
+
+const RECALL_SKIM_PARAMETERS = Type.Object({
+  entry_id: Type.String({ description: "Entry id to start from" }),
+  to: Type.Optional(
+    Type.String({
+      description:
+        "Last entry to include, along the path from entry_id (default: end of entry_id's span)",
+    }),
+  ),
+  before: Type.Optional(
+    Type.Number({
+      description: "Entries before entry_id to include, within its span (default: 0)",
+    }),
+  ),
+  after: Type.Optional(
+    Type.Number({ description: "Entries after entry_id to include, within its span (default: 0)" }),
+  ),
 });
 
 const RECALL_READ_PARAMETERS = Type.Object({
-  entry_id: Type.String({ description: "Entry id to start from." }),
-  to: Type.Optional(
-    Type.String({
-      description: "Returns entries from `entry_id` through this entry id along that path.",
-    }),
+  entry_id: Type.String({ description: "Entry id to read" }),
+  offset: Type.Optional(
+    Type.Integer({ minimum: 1, description: "Line number to start reading from (1-indexed)" }),
   ),
-  before: Type.Optional(Type.Number({ description: "Entries before entry_id to include." })),
-  after: Type.Optional(Type.Number({ description: "Entries after entry_id to include." })),
-  tool_output: Type.Optional(
-    Type.Union([Type.Literal("trimmed"), Type.Literal("whole")], {
-      description:
-        '"trimmed" (default) cuts tool calls and their results short, enabling safer larger-range queries. When a particular entry is of interest, read a targeted, small range with "whole" to get the entire entry.',
-    }),
+  limit: Type.Optional(
+    Type.Integer({ minimum: 1, description: "Maximum number of lines to read" }),
   ),
 });
 
@@ -123,6 +167,8 @@ const PROVIDE_RESULTS_PARAMETERS = Type.Object({
 });
 
 type RecallSearchParams = Static<typeof RECALL_SEARCH_PARAMETERS>;
+type RecallGrepParams = Static<typeof RECALL_GREP_PARAMETERS>;
+type RecallSkimParams = Static<typeof RECALL_SKIM_PARAMETERS>;
 type RecallReadParams = Static<typeof RECALL_READ_PARAMETERS>;
 type RecallMapParams = Static<typeof RECALL_MAP_PARAMETERS>;
 type ProvideResultsArgs = Static<typeof PROVIDE_RESULTS_PARAMETERS>;
@@ -178,11 +224,11 @@ export async function runSessionRecallAgent(params: {
   const recallSearchTool = defineTool({
     name: RECALL_SEARCH_TOOL_NAME,
     label: "Search target session",
-    description: "Search the target session and return ranked hits.",
+    description:
+      "Search the target session for a topic and return entries ranked by relevance. Covers conversation text, summaries, tool calls, and the start of each tool result.",
     promptSnippet: "Search target session",
     promptGuidelines: [
-      "Results are sorted best-first by relevance.",
-      "Pass a hit's entry id as recall_read's entry_id to inspect full session context.",
+      "Use recall_search to find where something was discussed when you don't know its exact wording; results are sorted best-first by relevance.",
     ],
     parameters: RECALL_SEARCH_PARAMETERS,
     execute: async (_toolCallId, toolParams: RecallSearchParams) => {
@@ -201,7 +247,7 @@ export async function runSessionRecallAgent(params: {
           content: [
             {
               type: "text" as const,
-              text: "Session search is unavailable because the session index could not be opened. Navigate with recall_map and recall_read instead.",
+              text: "Session search is unavailable because the session index could not be opened. Navigate with recall_map, recall_grep, recall_skim, and recall_read instead.",
             },
           ],
           details: { hits: noHits, searchUnavailable } as RecallSearchToolDetails,
@@ -233,34 +279,76 @@ export async function runSessionRecallAgent(params: {
     },
   });
 
-  const recallReadTool = defineTool({
-    name: RECALL_READ_TOOL_NAME,
-    label: "Read target session entries",
-    description: "Read full entry content from the target session, starting at an entry id.",
-    promptSnippet: "Read target session entries",
+  const recallGrepTool = defineTool({
+    name: RECALL_GREP_TOOL_NAME,
+    label: "Grep target session",
+    description:
+      "Search the full text of target session entries for a pattern. Returns matching lines with entry ids and line numbers.",
+    promptSnippet: "Grep target session entries",
     promptGuidelines: [
-      "Use either to or before/after; they are mutually exclusive.",
-      "Read an entire span by passing the span's end id as to.",
-      "Read across spans by passing a later connected span's end id as to.",
-      "Combine before and/or after for local context around a specific entry_id; must stay within the containing span.",
+      "Use recall_grep to find exact text anywhere in the session, such as an identifier, error message, or command output deep inside a tool result.",
+      "Pass a recall_grep match's entry id and line number to recall_read as entry_id and offset.",
     ],
-    parameters: RECALL_READ_PARAMETERS,
-    execute: async (_toolCallId, toolParams: RecallReadParams) => {
-      const readResult = readEntriesFromEntry(navigationData, {
+    parameters: RECALL_GREP_PARAMETERS,
+    execute: async (_toolCallId, toolParams: RecallGrepParams) => {
+      const grepResult = grepEntries(navigationData, {
+        pattern: toolParams.pattern,
+        entryId: toolParams.entry_id,
+        ignoreCase: toolParams.ignore_case,
+        literal: toolParams.literal,
+        context: toolParams.context,
+        limit: toolParams.limit,
+      });
+      return {
+        content: [{ type: "text" as const, text: grepResult.output }],
+        details: { matchCount: grepResult.matchCount },
+      };
+    },
+  });
+
+  const recallSkimTool = defineTool({
+    name: RECALL_SKIM_TOOL_NAME,
+    label: "Skim target session entries",
+    description:
+      "Skim target session entries along a path, starting at an entry id. Conversation text is shown in full; thinking, tool calls, and tool results are shortened to previews with their full size.",
+    promptSnippet: "Skim target session entries",
+    promptGuidelines: [
+      "Use recall_skim to see a span or the context around an entry; pass either to or before/after, not both.",
+      "Pass a later connected span's end id as recall_skim's to to skim across spans.",
+    ],
+    parameters: RECALL_SKIM_PARAMETERS,
+    execute: async (_toolCallId, toolParams: RecallSkimParams) => {
+      const skimResult = skimEntries(navigationData, {
         entryId: toolParams.entry_id,
         before: toolParams.before,
         after: toolParams.after,
         toEntryId: toolParams.to,
-        toolOutput: toolParams.tool_output,
       });
       return {
-        content: [
-          {
-            type: "text" as const,
-            text: formatRecallReadResult(readResult),
-          },
-        ],
-        details: readResult,
+        content: [{ type: "text" as const, text: formatRecallSkimResult(skimResult) }],
+        details: skimResult,
+      };
+    },
+  });
+
+  const recallReadTool = defineTool({
+    name: RECALL_READ_TOOL_NAME,
+    label: "Read target session entry",
+    description: "Read the contents of a target session entry.",
+    promptSnippet: "Read a target session entry",
+    promptGuidelines: [
+      "Use recall_read to see an entry in full, such as one whose recall_skim or recall_search preview was shortened.",
+    ],
+    parameters: RECALL_READ_PARAMETERS,
+    execute: async (_toolCallId, toolParams: RecallReadParams) => {
+      const entry = readEntry(navigationData, {
+        entryId: toolParams.entry_id,
+        offset: toolParams.offset,
+        limit: toolParams.limit,
+      });
+      return {
+        content: [{ type: "text" as const, text: formatRecallEntry(entry) }],
+        details: entry,
       };
     },
   });
@@ -273,8 +361,8 @@ export async function runSessionRecallAgent(params: {
     promptSnippet: "Inspect target session span map",
     promptGuidelines: [
       "Use recall_map when you need session structure, fork/branch topology, compaction/branch-summary entry ids, or when recall_search is unavailable.",
-      "Pass a negative offset (e.g. -10) to inspect the most recent spans.",
-      "Read any compaction or branch_summary entry id via recall_read(entry_id, after: 0).",
+      "Pass a negative offset to recall_map (e.g. -10) to list the most recent spans.",
+      "Use recall_read on a compaction or branch_summary entry id from recall_map to read its summary.",
     ],
     parameters: RECALL_MAP_PARAMETERS,
     execute: async (_toolCallId, toolParams: RecallMapParams) => {
@@ -346,7 +434,14 @@ export async function runSessionRecallAgent(params: {
     modelRuntime: params.modelRuntime,
     ...(thinkingLevel ? { thinkingLevel } : {}),
     tools: SESSION_RECALL_AGENT_TOOLS,
-    customTools: [recallSearchTool, recallReadTool, recallMapTool, provideResultsTool],
+    customTools: [
+      recallSearchTool,
+      recallGrepTool,
+      recallSkimTool,
+      recallReadTool,
+      recallMapTool,
+      provideResultsTool,
+    ],
     resourceLoader,
     sessionManager,
   });
@@ -446,7 +541,7 @@ root_spans: ${rootSpansText}
 ## Navigation
 - Entry ids are short hex-like ids such as \`1a2b3c4d\`.
 - Pi sessions are trees: rewinds create multiple root-to-leaf conversation branches.
-- Prefer \`${RECALL_SEARCH_TOOL_NAME}\` to locate specific terms, decisions, files, or tool activity, then use \`${RECALL_READ_TOOL_NAME}\` to inspect original entries.
+- Use \`${RECALL_SEARCH_TOOL_NAME}\` to locate topics and decisions and \`${RECALL_GREP_TOOL_NAME}\` to locate exact text such as identifiers, errors, or command output, then use \`${RECALL_SKIM_TOOL_NAME}\` for the surrounding entries and \`${RECALL_READ_TOOL_NAME}\` to read one in full.
 - Use \`${RECALL_MAP_TOOL_NAME}\` when you need the session's span topology, fork structure, abandoned branches, compaction or branch-summary entry ids, or when search is unavailable.
 
 ## Project AGENTS.md
@@ -489,24 +584,24 @@ function formatSearchHitSpan(span: RecallSearchHitSpan | undefined): string {
   return `(${span.startsAtEntryId}, ${span.endsAtEntryId})${span.isActive ? " on_active_branch" : ""}; before ${span.entriesBefore}; after ${span.entriesAfter}`;
 }
 
-function formatRecallReadResult(result: RecallReadResult): string {
-  const sections = result.entries.map((entry) =>
-    [
-      `### ${entry.entryId}`,
-      `type: ${entry.type}`,
-      `timestamp: ${entry.timestamp}`,
-      `to: ${entry.toEntryId}`,
-      `tool_output: ${entry.toolOutput}`,
-      `size: ${entry.size}`,
-      entry.truncated ? "truncated: true" : "truncated: false",
-      "",
-      entry.content,
-    ].join("\n"),
-  );
+function formatRecallEntry(entry: RecallEntryContent): string {
+  return [
+    `### ${entry.entryId}`,
+    `type: ${entry.type}`,
+    `timestamp: ${entry.timestamp}`,
+    `size: ${entry.size}`,
+    "",
+    entry.content,
+  ].join("\n");
+}
 
-  if (result.nextEntryId) {
+function formatRecallSkimResult(result: RecallSkimResult): string {
+  const sections = result.entries.map(formatRecallEntry);
+  const first = result.entries[0];
+  const last = result.entries.at(-1);
+  if (result.nextEntryId && first && last) {
     sections.push(
-      `Next page: call recall_read with entry_id ${result.nextEntryId} and to ${result.toEntryId}.`,
+      `[Showing entries ${first.entryId}-${last.entryId}. Use recall_skim entry_id=${result.nextEntryId} to=${result.toEntryId} to continue.]`,
     );
   }
 

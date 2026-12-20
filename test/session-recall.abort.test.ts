@@ -51,7 +51,8 @@ vi.mock("../extensions/session-recall/navigate.ts", () => ({
   findSpanForEntry: () => undefined,
   formatRecallMapResult: () => "Showing spans 0..0 of 1:",
   getEntrySize: () => 0,
-  readEntriesFromEntry: () => ({ entries: [] }),
+  skimEntries: () => ({ entries: [] }),
+  readEntry: () => ({}),
   readSessionMap: readSessionMapMock,
 }));
 

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- `session_recall` can now find and read all of a long entry, such as a large tool result. Its reader used to cut every entry at 12,000 characters, even with `tool_output: "whole"`, and search only sees the first 500 characters of a tool result, so text deeper in one could be neither found nor read. The reader's tools now follow Pi's `grep` and `read`: `recall_grep` searches the full text of the session and returns entry ids and line numbers, `recall_read` shows one entry in full from any line, up to 2,000 lines or 50KB at a time, and `recall_skim` shows a range of entries with tool output shortened to previews ([#111](https://github.com/thurstonsand/pi-sessions/issues/111), thanks [@VladimirGVP](https://github.com/VladimirGVP)).
+
 ## [0.25.1] - 2026-12-09
 
 ### Fixed

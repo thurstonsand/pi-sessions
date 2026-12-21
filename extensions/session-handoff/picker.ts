@@ -34,8 +34,7 @@ interface PickerSessionHit {
 }
 
 export type SessionPickerResult =
-  | { kind: "cancel" }
-  | { kind: "insert-session-token"; sessionId: string };
+  { kind: "cancel" } | { kind: "insert-session-token"; sessionId: string };
 
 export async function openSessionReferencePicker(
   ctx: ExtensionContext,

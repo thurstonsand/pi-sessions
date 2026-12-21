@@ -29,9 +29,7 @@ const PREVIEW_BODY_LINE_LIMIT = 16;
 type ReviewAction = "accept" | "edit" | "cancel";
 
 export type HandoffReviewResult =
-  | { action: "send"; prompt: string }
-  | { action: "prefill"; prompt: string }
-  | { action: "cancel" };
+  { action: "send"; prompt: string } | { action: "prefill"; prompt: string } | { action: "cancel" };
 
 interface TimerHandle {
   stop(): void;

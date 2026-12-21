@@ -8,13 +8,7 @@ export const INDEX_SCHEMA_VERSION = 17;
 export type SessionOrigin = "handoff" | "subagent" | "fork" | "unknown_child";
 export type SessionKind = "user" | "subagent";
 export type SessionLineageRelation =
-  | "self"
-  | "parent"
-  | "ancestor"
-  | "child"
-  | "descendant"
-  | "sibling"
-  | "ancestor_sibling";
+  "self" | "parent" | "ancestor" | "child" | "descendant" | "sibling" | "ancestor_sibling";
 
 export type SearchSort = "relevance" | "modified_desc" | "modified_asc";
 

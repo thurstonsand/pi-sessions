@@ -26,11 +26,7 @@ export interface QueryNotNode {
 }
 
 export type SearchQueryNode =
-  | QueryTermNode
-  | QueryAndNode
-  | QueryOrNode
-  | QueryAdjacencyNode
-  | QueryNotNode;
+  QueryTermNode | QueryAndNode | QueryOrNode | QueryAdjacencyNode | QueryNotNode;
 
 export class SearchQuerySyntaxError extends Error {
   constructor(message: string) {

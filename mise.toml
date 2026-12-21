@@ -12,9 +12,10 @@ experimental = true
 enter = "mise bootstrap --yes --quiet"
 
 [tools]
-hk = "2.17.0"
-# hk's check and fix hooks run jactionlint, which runs shellcheck over every `run:` script
-"aqua:jdx/jactionlint" = "2.7.2"
+hk = "2.18.0"
+# hk's check and fix hooks run arbitre, which runs shellcheck over every `run:` script. Renovate
+# does not know mise's `arbitre` shorthand, so the backend is spelled out.
+"github:jdx/arbitre" = "3.1.0"
 node = "26.15.1"
 shellcheck = "0.12.0"
 
@@ -49,7 +50,7 @@ run = "biome check ."
 
 [tasks."lint:actions"]
 description = "Lint GitHub Actions workflows"
-run = "hk check --all --step jactionlint"
+run = "hk check --all --step arbitre"
 
 [tasks."lint:changelog"]
 description = "Verify CHANGELOG.md's headings and that its newest release is package.json's version"
@@ -89,7 +90,7 @@ run = 'scripts/release.sh "${usage_version}"'
 
 [tasks.format]
 description = "Format and apply safe fixes"
-run = ["biome check --write .", "hk fix --all --step jactionlint"]
+run = ["biome check --write .", "hk fix --all --step arbitre"]
 
 [tasks.typecheck]
 description = "Type-check TypeScript"

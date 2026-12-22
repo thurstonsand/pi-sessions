@@ -32,7 +32,7 @@ import {
 } from "../extensions/session-auto-title/state.ts";
 import { AutoTitleConfig, resolveAutoTitleSettings } from "../extensions/shared/title-settings.ts";
 import { parseTypeBoxValue } from "../extensions/shared/typebox.ts";
-import { autoTrigger } from "./title-policy.ts";
+import { autoTrigger, claudeCodeOffer } from "./title-policy.ts";
 
 const Settings = Type.Object({
   sessions: Type.Optional(Type.Object({ autoTitle: Type.Optional(AutoTitleConfig) })),
@@ -70,28 +70,28 @@ async function titleModel(
   configured: string,
   ctx: Context,
 ) {
-  const exact = models.getModels().find((m) => `${m.provider}/${m.id}` === configured);
-  if (exact) return { models, model: exact };
   const target = /^(?:anthropic|doppelclaude)\/(.+)$/.exec(configured)?.[1];
-  if (!target) return;
-  const held = Array.from(holding.things.values())
-    .flat()
-    .find((item) => item.kind === "thurstonsand.doppelclaude.models" && item.granted.has("use"));
-  if (!held) return;
-  const provider = models.getProvider(held.thing);
-  const code = providers.get(held.kind)?.value;
-  if (!provider || !code) return;
+  if (!target) {
+    const model = models.getModels().find((m) => `${m.provider}/${m.id}` === configured);
+    return model && { models, model };
+  }
   return runtime.host.root(async (root) => {
     const catalog = withTicks(
       await root.get(SessionModels, { workspace: runtime.session, agents: "own" }),
       "worker",
     );
     if (!catalog) return;
-    const row = (await catalog.list({}, root)).find((r) => r.provider === held.thing);
-    const offered = row?.models.find((m) => m.model === target);
-    if (!row || !offered) return;
+    const offer = claudeCodeOffer(
+      Array.from(holding.things.values()).flat(),
+      await catalog.list({}, root),
+      target,
+    );
+    if (!offer) return;
+    const provider = models.getProvider(offer.provider);
+    const code = providers.get(offer.kind)?.value;
+    if (!provider || !code) return;
     const model = (await catalog.definition(
-      { provider: row.provider, model: offered.model },
+      { provider: offer.provider, model: offer.model },
       root,
     )) as Model<Api>;
     const isolated = createModels();

@@ -17,7 +17,7 @@ Versions follow semantic versioning: a release with any new feature (an `Added` 
 1. Collect the release notes under `## [Unreleased]` in `CHANGELOG.md`, push them to `main`, and wait for CI to pass.
 2. Run `mise run release X.Y.Z`. It refuses unless it runs on `main` with a clean tree that matches `origin/main`, CI on `HEAD` passed, `## [Unreleased]` has entries, and `X.Y.Z` is newer than `package.json`'s version. Then it:
    - moves the Unreleased entries under `## [X.Y.Z] - <today>` and leaves an empty `## [Unreleased]`;
-   - writes `X.Y.Z` into `package.json` and `package-lock.json`;
+   - writes `X.Y.Z` into `package.json`, `package-lock.json` and `roam/plugin.json`;
    - commits `chore(release): X.Y.Z`;
    - creates the annotated tag `vX.Y.Z`, whose body is that changelog section from `scripts/extract-release-notes.sh`;
    - pushes `main` and the tag together.

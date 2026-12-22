@@ -49,7 +49,7 @@
       "groupSlug": "hk"
     },
     {
-      "description": "Pinned to the version pi ships. Pi's extension loader aliases typebox to its own bundled copy, so our declaration only types what pi executes and must match it. It moves when pi moves, not on Renovate's schedule; the typebox pin test reports when that happens.",
+      "description": "Roam bundles typebox and Pi's extension loader aliases it to its own copy. Keep both on the version Pi ships. The typebox pin test reports when that changes.",
       "matchManagers": ["npm"],
       "matchPackageNames": ["typebox"],
       "enabled": false

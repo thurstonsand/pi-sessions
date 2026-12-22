@@ -1,7 +1,8 @@
 import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 
-const requireModule = createRequire(import.meta.url);
+// Only built-ins are resolved. Roam bundles plugins without a module URL.
+const requireModule = createRequire(process.execPath);
 const isBun = Boolean(process.versions.bun);
 
 const DEFAULT_BUSY_TIMEOUT_MS = 5000;

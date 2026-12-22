@@ -2,6 +2,8 @@
 
 `pi-sessions` turns your old Pi sessions into something you can actually reuse. It gives you search, follow-up Q&A, deliberate handoffs into new child sessions, automatic session titles, and a local index that keeps future sessions searchable.
 
+For the browser, see [Pi Roam](roam/README.md). The rest of this guide covers the Pi TUI.
+
 ## Screenshots
 
 ### Session lookup

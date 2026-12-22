@@ -222,7 +222,7 @@ function pauseForManualOverrideIfNeeded(
   return state.persistedState;
 }
 
-function resolveAutoRetitleStatus(
+export function resolveAutoRetitleStatus(
   refreshTurns: number,
   userTurnCount: number,
   currentTitle: string | undefined,

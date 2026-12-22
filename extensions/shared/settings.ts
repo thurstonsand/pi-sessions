@@ -5,13 +5,20 @@ import { getAgentDir, SettingsManager } from "@earendil-works/pi-coding-agent";
 import type { KeyId } from "@earendil-works/pi-tui";
 import { type Static, Type } from "typebox";
 import { type ModelSelection, parseModelSelection } from "./model.ts";
-import { isThinkingLevel } from "./thinking-levels.ts";
+import {
+  AutoTitleConfig,
+  resolveAgentModelSettings,
+  resolveAutoTitleSettings,
+} from "./title-settings.ts";
 import { parseTypeBoxValue } from "./typebox.ts";
 
-export const DEFAULT_AUTO_TITLE_REFRESH_TURNS = 4;
-export const DEFAULT_AUTO_TITLE_TIMEOUT_SECONDS = 15;
-export const DEFAULT_AUTO_TITLE_TOKEN_BUDGET = 512;
-export const DEFAULT_AUTO_TITLE_PROMPT = `Name this coding session (under 80 chars). Be specific to what is being discussed. Your exact output will be displayed to the user, so make sure that it contains ONLY the title itself and nothing else.`;
+export {
+  DEFAULT_AUTO_TITLE_PROMPT,
+  DEFAULT_AUTO_TITLE_REFRESH_TURNS,
+  DEFAULT_AUTO_TITLE_TIMEOUT_SECONDS,
+  DEFAULT_AUTO_TITLE_TOKEN_BUDGET,
+} from "./title-settings.ts";
+
 const SESSION_FILE_SETTINGS_SCHEMA = Type.Object({
   messaging: Type.Optional(
     Type.Object({
@@ -52,18 +59,7 @@ const SESSION_FILE_SETTINGS_SCHEMA = Type.Object({
       dir: Type.Optional(Type.String()),
     }),
   ),
-  autoTitle: Type.Optional(
-    Type.Object({
-      enable: Type.Optional(Type.Boolean()),
-      refreshTurns: Type.Optional(Type.Integer({ minimum: 1 })),
-      timeoutSecs: Type.Optional(Type.Integer({ minimum: 1 })),
-      tokenBudget: Type.Optional(Type.Integer({ minimum: 1 })),
-      model: Type.Optional(Type.String()),
-      thinkingLevel: Type.Optional(Type.String()),
-      prompt: Type.Optional(Type.String()),
-      persistRuns: Type.Optional(Type.Boolean()),
-    }),
-  ),
+  autoTitle: Type.Optional(AutoTitleConfig),
   recall: Type.Optional(
     Type.Object({
       enable: Type.Optional(Type.Boolean()),
@@ -217,32 +213,6 @@ function normalizeRoster(value: readonly string[] | undefined): readonly ModelSe
     });
 }
 
-function parseThinkingLevel(value: string | undefined): ThinkingLevel | undefined {
-  const trimmed = value?.trim();
-  return isThinkingLevel(trimmed) ? trimmed : undefined;
-}
-
-function resolveAgentModelSettings(
-  value:
-    | {
-        model?: string | undefined;
-        thinkingLevel?: string | undefined;
-      }
-    | undefined,
-): AgentModelSettings {
-  const model = value?.model?.trim() || undefined;
-  const thinkingLevel = parseThinkingLevel(value?.thinkingLevel);
-  return {
-    ...(model ? { model } : {}),
-    ...(thinkingLevel ? { thinkingLevel } : {}),
-  };
-}
-
-function normalizeAutoTitlePrompt(value: string | undefined): string {
-  const trimmed = value?.trim();
-  return trimmed ? trimmed : DEFAULT_AUTO_TITLE_PROMPT;
-}
-
 /**
  * pi's merged view: project `.pi/settings.json` deep-merged over the global file.
  * Extensions load before `pi.getSettings()` is bound, and the trust decision it
@@ -299,14 +269,7 @@ function resolveSessionSettings(fileSettings: SessionFileSettings): SessionSetti
     index: {
       path: path.join(indexDir, "index.sqlite"),
     },
-    autoTitle: {
-      ...resolveAgentModelSettings(fileSettings.autoTitle),
-      refreshTurns: fileSettings.autoTitle?.refreshTurns ?? DEFAULT_AUTO_TITLE_REFRESH_TURNS,
-      timeoutMs: (fileSettings.autoTitle?.timeoutSecs ?? DEFAULT_AUTO_TITLE_TIMEOUT_SECONDS) * 1000,
-      tokenBudget: fileSettings.autoTitle?.tokenBudget ?? DEFAULT_AUTO_TITLE_TOKEN_BUDGET,
-      prompt: normalizeAutoTitlePrompt(fileSettings.autoTitle?.prompt),
-      persistRuns: fileSettings.autoTitle?.persistRuns ?? false,
-    },
+    autoTitle: resolveAutoTitleSettings(fileSettings.autoTitle),
     recall: {
       ...resolveAgentModelSettings(fileSettings.recall),
       persistRuns: fileSettings.recall?.persistRuns ?? false,

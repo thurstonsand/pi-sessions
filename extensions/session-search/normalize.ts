@@ -6,6 +6,12 @@ export type FileTouchOp = "changed" | "read";
 export type FileTouchSource = "tool_call" | "branch_summary_details" | "compaction_details";
 export type PathScope = "absolute" | "relative" | "basename";
 
+export function getToolCallFileTouchOp(toolName: string): FileTouchOp | undefined {
+  if (toolName === "read") return "read";
+  if (toolName === "edit" || toolName === "write") return "changed";
+  return undefined;
+}
+
 export interface NormalizedPathRecord {
   rawPath: string;
   absPath?: string | undefined;
@@ -17,12 +23,20 @@ export interface NormalizedPathRecord {
   op?: FileTouchOp | undefined;
 }
 
-export function normalizePathRecord(rawPath: string, cwd: string): NormalizedPathRecord {
+export function normalizePathRecord(
+  rawPath: string,
+  cwd: string,
+  repository?: { root: string | undefined },
+): NormalizedPathRecord {
   const trimmedPath = rawPath.trim();
-  const expandedPath = expandHome(trimmedPath);
+  const expandedPath = repository ? trimmedPath : expandHome(trimmedPath);
   const pathScope = classifyPathScope(expandedPath);
   const absPath = resolveAbsolutePath(expandedPath, cwd);
-  const repoRoot = absPath ? deriveRepoRootForPath(absPath) : undefined;
+  const repoRoot = repository
+    ? repository.root
+    : absPath
+      ? deriveRepoRootForPath(absPath)
+      : undefined;
 
   return {
     rawPath: trimmedPath,

@@ -2,10 +2,9 @@ import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import type { Api, Model, TextContent, UserMessage } from "@earendil-works/pi-ai";
 import type { ModelRegistry } from "@earendil-works/pi-coding-agent";
 import type { AutoTitleContext } from "./context.ts";
+import { normalizeGeneratedAutoTitle, titlePrompts } from "./prompt.ts";
 import { type AutoTitleRun, startAutoTitleRun } from "./runs.ts";
 import type { AutoTitleTrigger } from "./state.ts";
-
-const AUTO_TITLE_CHAR_MAX = 80;
 
 export interface AutoTitleFailure {
   at: string;
@@ -50,12 +49,11 @@ export async function generateAutoTitle(
     };
   }
 
-  const shouldPreserveTitle = trigger === "periodic" && Boolean(context.currentTitle?.trim());
-  const resolvedSystemPrompt = buildAutoTitleSystemPrompt(
+  const { systemPrompt: resolvedSystemPrompt, userPrompt } = titlePrompts(
+    context,
+    trigger,
     generation.systemPrompt,
-    shouldPreserveTitle,
   );
-  const userPrompt = buildAutoTitlePrompt(context, resolvedSystemPrompt, shouldPreserveTitle);
   const message: UserMessage = {
     role: "user",
     content: [{ type: "text", text: userPrompt }],
@@ -157,52 +155,6 @@ function describeEmptyTitle(hitTokenBudget: boolean, tokenBudget: number): strin
   return `Model spent its ${tokenBudget}-token budget without producing a title. Raise sessions.autoTitle.tokenBudget if the model reasons before answering.`;
 }
 
-function buildAutoTitleSystemPrompt(systemPrompt: string, shouldPreserveTitle: boolean): string {
-  if (!shouldPreserveTitle) {
-    return systemPrompt;
-  }
-
-  return `${systemPrompt}\n\nPreserve the current title unless the conversation has meaningfully shifted.`;
-}
-
-function buildAutoTitlePrompt(
-  context: AutoTitleContext,
-  titleInstructions: string,
-  shouldPreserveTitle: boolean,
-): string {
-  const sections = ["Generate the title from this session context.", "<session_context>"];
-
-  if (context.cwd) {
-    sections.push(`<cwd>${context.cwd}</cwd>`);
-  }
-
-  sections.push(`<counts>\n${formatCounts(context)}\n</counts>`);
-
-  if (shouldPreserveTitle) {
-    sections.push(`<current_title>${context.currentTitle ?? ""}</current_title>`);
-  }
-
-  sections.push(`<conversation>\n${context.conversationText || "(none)"}\n</conversation>`);
-  sections.push("</session_context>");
-  sections.push(`<title_instructions>\n${titleInstructions}\n</title_instructions>`);
-
-  return sections.join("\n\n");
-}
-
-function normalizeGeneratedAutoTitle(value: string): string | undefined {
-  const withoutQuotes = value.trim().replace(/^["'`]+|["'`]+$/g, "");
-  const collapsed = withoutQuotes
-    .replace(/\s+/g, " ")
-    .replace(/[.!?]+$/g, "")
-    .trim();
-  if (!collapsed) {
-    return undefined;
-  }
-
-  const truncated = collapsed.slice(0, AUTO_TITLE_CHAR_MAX).trim();
-  return truncated || undefined;
-}
-
 function extractResponseText(content: unknown[]): string {
   return content
     .filter(
@@ -211,13 +163,6 @@ function extractResponseText(content: unknown[]): string {
     )
     .map((part) => part.text)
     .join("\n");
-}
-
-function formatCounts(context: AutoTitleContext): string {
-  return [
-    `user_turns: ${context.userTurnCount}`,
-    `assistant_turns: ${context.assistantTurnCount}`,
-  ].join("\n");
 }
 
 function formatModelLabel(model: Model<Api> | undefined): string {

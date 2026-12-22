@@ -32,6 +32,7 @@ import {
   deriveSessionRepoRoots,
   type FileTouchOp,
   type FileTouchSource,
+  getToolCallFileTouchOp,
   normalizePathRecord,
   type PathScope,
 } from "./normalize.ts";
@@ -745,18 +746,6 @@ function isToolCallBlock(part: unknown): part is ToolCallBlock {
 
 function stringValue(value: unknown): string | undefined {
   return typeof value === "string" && value.trim().length > 0 ? value : undefined;
-}
-
-function getToolCallFileTouchOp(toolName: string): FileTouchOp | undefined {
-  switch (toolName) {
-    case "read":
-      return "read";
-    case "edit":
-    case "write":
-      return "changed";
-    default:
-      return undefined;
-  }
 }
 
 function trimmedText(value: unknown): string {

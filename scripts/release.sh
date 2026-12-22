@@ -45,8 +45,10 @@ awk -v heading="${heading}" '{ print } $0 == "## [Unreleased]" { print ""; print
   CHANGELOG.md >CHANGELOG.md.next
 mv CHANGELOG.md.next CHANGELOG.md
 npm version "${version}" --no-git-tag-version >/dev/null
+jq --arg version "${version}" '.version = $version' roam/plugin.json >roam/plugin.json.next
+mv roam/plugin.json.next roam/plugin.json
 
-git add CHANGELOG.md package.json package-lock.json
+git add CHANGELOG.md package.json package-lock.json roam/plugin.json
 git commit --quiet -m "chore(release): ${version}"
 
 notes="$(mktemp)"

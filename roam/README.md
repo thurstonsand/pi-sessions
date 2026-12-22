@@ -14,6 +14,15 @@ pi-roam plugin install npm:pi-sessions
 
 Roam checks npm for updates daily and offers them on its Plugins page.
 
+If you installed Roam with the pi.dev installer, that command fails with "npm isn't available to this Pi", because those builds include no npm. Install the package with your own npm, then give Roam its folder:
+
+```sh
+npm install --prefix ~/.pi/roam-plugins pi-sessions
+pi-roam plugin install ~/.pi/roam-plugins/node_modules/pi-sessions
+```
+
+Keep the folder in place. To update, run `npm install --prefix ~/.pi/roam-plugins pi-sessions@latest`, then restart Roam with `pi-roam restart`.
+
 To work on the plugin, run `npm ci` at the root of a checkout and `pi-roam plugin install "$PWD"`, then `pi-roam apply` after changing the code. `mise run check` type-checks it and runs `pi-roam plugin check`.
 
 ## What can the agent read?

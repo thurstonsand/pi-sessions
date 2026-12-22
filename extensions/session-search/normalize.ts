@@ -132,7 +132,7 @@ function resolveAbsolutePath(rawPath: string, cwd: string): string | undefined {
     return normalizeAbsolute(rawPath);
   }
 
-  return normalizeAbsolute(path.resolve(cwd, rawPath));
+  return normalizeAbsolute(path.join(cwd, rawPath));
 }
 
 function normalizeAbsolute(absPath: string): string {

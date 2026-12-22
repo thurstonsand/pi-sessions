@@ -51,6 +51,7 @@
     "@earendil-works/pi-agent-core": "^1.8.0",
     "@earendil-works/pi-ai": "^1.8.0",
     "@earendil-works/pi-coding-agent": "^1.8.0",
+    "@earendil-works/pi-roam": "^1.11.0",
     "@earendil-works/pi-tui": "^1.8.0",
     "@types/node": "^24.13.3",
     "strip-ansi": "^8.0.0",

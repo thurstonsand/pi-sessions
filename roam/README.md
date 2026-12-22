@@ -6,14 +6,15 @@ Use `session_search` to find another Roam session or subagent, then `session_rec
 
 ## Install
 
-With Pi Roam running, run these commands at the root of this checkout:
+With Pi Roam running:
 
 ```sh
-npm ci
-pi-roam plugin install "$PWD"
+pi-roam plugin install npm:pi-sessions
 ```
 
-Roam links the checkout. Run `pi-roam apply` after changing the code. Tested with nightly 202612211633. For development, link the installed `@earendil-works/pi-roam` package into `node_modules/@earendil-works/` and run `npx tsc -p tsconfig.roam.json` and `pi-roam plugin check .`.
+Roam checks npm for updates daily and offers them on its Plugins page.
+
+To work on the plugin, run `npm ci` at the root of a checkout and `pi-roam plugin install "$PWD"`, then `pi-roam apply` after changing the code. `mise run check` type-checks it and runs `pi-roam plugin check`.
 
 ## What can the agent read?
 

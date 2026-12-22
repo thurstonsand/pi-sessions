@@ -7,6 +7,8 @@ import { describe, expect, it } from "vitest";
 // A skew between them is invisible at runtime and shows up as schemas that
 // typecheck here and misbehave under pi, so pin it and let this test say when the
 // pin goes stale: bump `typebox` to whatever pi's next release depends on.
+// Pi 1.11 warns about a host-provided package in `dependencies`, so the pinned copy
+// is a dev dependency: the one typecheck and tests run against.
 const packageRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
 
 function readJson<T>(path: string): T {
@@ -24,7 +26,7 @@ describe("typebox pin", () => {
   });
 
   it("declares that version exactly, so npm update cannot float off it", () => {
-    const local = readJson<{ dependencies: { typebox: string } }>("package.json");
-    expect(local.dependencies.typebox).toBe(piPinnedVersion);
+    const local = readJson<{ devDependencies: { typebox: string } }>("package.json");
+    expect(local.devDependencies.typebox).toBe(piPinnedVersion);
   });
 });

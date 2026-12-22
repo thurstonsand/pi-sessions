@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Pi 1.11 no longer warns that `typebox` must be a peer dependency. The package now declares `typebox` in `peerDependencies`, like the `@earendil-works/pi-*` packages, instead of installing its own copy.
+
 ## [0.26.0] - 2026-12-22
 
 ### Added

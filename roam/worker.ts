@@ -33,6 +33,7 @@ import {
   SessionHarness,
   SessionSettings,
 } from "@earendil-works/pi-roam/v1/worker/harness";
+import { ModelProviderCode } from "@earendil-works/pi-roam/v1/worker/providers";
 import { SESSION_RECALL_OUTPUT_SCHEMA } from "../extensions/session-recall/tool-contract.ts";
 import { getToolCallFileTouchOp } from "../extensions/session-search/normalize.ts";
 import { SESSION_SEARCH_OUTPUT_SCHEMA } from "../extensions/session-search/tool-contract.ts";
@@ -154,6 +155,7 @@ export default defineFacet((host) => {
     const harness = self.registry(SessionHarness);
     const settings = self.registry(SessionSettings);
     const held = self.registry(HeldThings);
+    const providers = self.registry(ModelProviderCode);
     const busy = self.writable(0);
     self.contribute(WorkerBusy, busy);
     self.onLive(async (ctx) => {
@@ -235,11 +237,11 @@ export default defineFacet((host) => {
               };
             },
             async onRunEnd(end, api, ctx) {
-              const here = held.value?.here;
+              const holding = held.value;
               const current = settings.value;
               if (
                 end.kind !== "answered" ||
-                !here ||
+                !holding ||
                 !current?.known ||
                 conversationId(current.main) !== api.conversationId
               )
@@ -248,7 +250,16 @@ export default defineFacet((host) => {
               const answer = await api.entry(end.answer, ctx);
               const model = current.conversations.get(current.main)?.model ?? current.model;
               if (input && answer)
-                await retitle(runtime.value.dir, here, model, input, answer, api, ctx);
+                await retitle(
+                  runtime.value,
+                  holding,
+                  providers.value,
+                  model,
+                  input,
+                  answer,
+                  api,
+                  ctx,
+                );
             },
           }),
         ],

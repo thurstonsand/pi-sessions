@@ -1,12 +1,27 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { type Context, withTicks } from "@earendil-works/pi-roam/v1";
+import {
+  type Api,
+  type Context,
+  type KindName,
+  type Model,
+  reportError,
+  type TableItem,
+  withTicks,
+} from "@earendil-works/pi-roam/v1";
 import { inputAuthor, type ModelChoice, saidParts } from "@earendil-works/pi-roam/v1/harness";
-import { chord, type EntryRecord, type RunEndApi } from "@earendil-works/pi-roam/v1/worker";
+import { SessionModels } from "@earendil-works/pi-roam/v1/providers";
+import {
+  chord,
+  createModels,
+  type EntryRecord,
+  type RunEndApi,
+  type WorkerRuntime,
+} from "@earendil-works/pi-roam/v1/worker";
 import type { Holding } from "@earendil-works/pi-roam/v1/worker/harness";
+import type { ModelProviderRequests } from "@earendil-works/pi-roam/v1/worker/providers";
 import { Type } from "typebox";
-import { resolveAutoRetitleStatus } from "../extensions/session-auto-title/controller.ts";
 import {
   normalizeGeneratedAutoTitle,
   titlePrompts,
@@ -17,6 +32,7 @@ import {
 } from "../extensions/session-auto-title/state.ts";
 import { AutoTitleConfig, resolveAutoTitleSettings } from "../extensions/shared/title-settings.ts";
 import { parseTypeBoxValue } from "../extensions/shared/typebox.ts";
+import { autoTrigger } from "./title-policy.ts";
 
 const Settings = Type.Object({
   sessions: Type.Optional(Type.Object({ autoTitle: Type.Optional(AutoTitleConfig) })),
@@ -42,15 +58,59 @@ export function titleCommand(text: string) {
   return /^\/title(?:\s+this)?\s*$/.test(text);
 }
 
+type Providers = ReadonlyMap<KindName, TableItem<ModelProviderRequests>>;
+
+// Roam loads only chat models selected by a conversation. Fetch a title-only model
+// from the session's catalog and use the held provider's authorization for this call.
+async function titleModel(
+  runtime: WorkerRuntime,
+  holding: Holding,
+  providers: Providers,
+  models: RunEndApi["models"],
+  configured: string,
+  ctx: Context,
+) {
+  const exact = models.getModels().find((m) => `${m.provider}/${m.id}` === configured);
+  if (exact) return { models, model: exact };
+  const target = /^(?:anthropic|doppelclaude)\/(.+)$/.exec(configured)?.[1];
+  if (!target) return;
+  const held = Array.from(holding.things.values())
+    .flat()
+    .find((item) => item.kind === "thurstonsand.doppelclaude.models" && item.granted.has("use"));
+  if (!held) return;
+  const provider = models.getProvider(held.thing);
+  const code = providers.get(held.kind)?.value;
+  if (!provider || !code) return;
+  return runtime.host.root(async (root) => {
+    const catalog = withTicks(
+      await root.get(SessionModels, { workspace: runtime.session, agents: "own" }),
+      "worker",
+    );
+    if (!catalog) return;
+    const row = (await catalog.list({}, root)).find((r) => r.provider === held.thing);
+    const offered = row?.models.find((m) => m.model === target);
+    if (!row || !offered) return;
+    const model = (await catalog.definition(
+      { provider: row.provider, model: offered.model },
+      root,
+    )) as Model<Api>;
+    const isolated = createModels();
+    isolated.setProvider({ ...(await code.load()), auth: provider.auth, getModels: () => [model] });
+    return { models: isolated, model };
+  }, ctx);
+}
+
 export async function retitle(
-  dir: string,
-  here: Holding["here"],
+  runtime: WorkerRuntime,
+  holding: Holding,
+  providers: Providers,
   choice: ModelChoice | null,
   input: EntryRecord,
   answer: EntryRecord,
   api: RunEndApi,
   ctx: Context,
 ) {
+  const { here } = holding;
   const rename = withTicks(here, "rename");
   const text = said(input);
   const response = answer.model?.[0];
@@ -65,7 +125,7 @@ export async function retitle(
     : undefined;
   if (config?.enable === false) return;
   const settings = resolveAutoTitleSettings(config);
-  const path = join(dir, "pi-sessions-title.json");
+  const path = join(runtime.dir, "pi-sessions-title.json");
   const read = () =>
     existsSync(path)
       ? parseTypeBoxValue(State, JSON.parse(readFileSync(path, "utf8")), path)
@@ -94,14 +154,17 @@ export async function retitle(
     }
   }
   save();
-  if (!manual && !resolveAutoRetitleStatus(settings.refreshTurns, turns, current, state).reason)
-    return;
-  const trigger = manual ? "manual" : state.lastTrigger ? "periodic" : "initial";
-  const available = await api.models.getAvailable();
-  const model =
-    available.find((m) => `${m.provider}/${m.id}` === settings.model) ??
-    (choice && api.models.getModel(choice.provider, choice.model));
-  if (!model) return;
+  const trigger = manual ? "manual" : autoTrigger(settings.refreshTurns, turns, current, state);
+  if (!trigger) return;
+  const fail = (reason: string) =>
+    reportError(`pi-sessions: ${runtime.session}: ${trigger} title failed`, reason, ctx);
+  const selected = settings.model
+    ? await titleModel(runtime, holding, providers, api.models, settings.model, ctx).catch(
+        () => undefined,
+      )
+    : { models: api.models, model: choice && api.models.getModel(choice.provider, choice.model) };
+  if (!selected?.model) return fail(`model unavailable: ${settings.model ?? "session model"}`);
+  const { models, model } = selected;
   const recent = (
     await api.entries({ order: "descending" }, 100, undefined, ctx)
   ).items.toReversed();
@@ -114,7 +177,7 @@ export async function retitle(
       p.type === "text" ? [`Assistant: ${p.text.slice(0, 1500)}`] : [],
     );
   });
-  if (!lines.length) return;
+  if (!lines.length) return fail("no conversation text");
   const { systemPrompt, userPrompt } = titlePrompts(
     {
       cwd: undefined,
@@ -127,28 +190,35 @@ export async function retitle(
     settings.prompt,
   );
   const timestamp = api.now();
-  const result = await api.models.completeSimple(
-    model,
-    {
-      messages: [
-        { role: "system", content: systemPrompt, timestamp },
-        { role: "user", content: userPrompt, timestamp },
-      ],
-    },
-    {
-      maxTokens: settings.tokenBudget,
-      signal: AbortSignal.timeout(settings.timeoutMs),
-      ...(settings.thinkingLevel && settings.thinkingLevel !== "off"
-        ? { reasoning: settings.thinkingLevel }
-        : {}),
-    },
-  );
+  const route = `${model.api}/${model.id}`;
+  const result = await models
+    .completeSimple(
+      model,
+      {
+        messages: [
+          { role: "system", content: systemPrompt, timestamp },
+          { role: "user", content: userPrompt, timestamp },
+        ],
+      },
+      {
+        maxTokens: settings.tokenBudget,
+        signal: AbortSignal.timeout(settings.timeoutMs),
+        ...(settings.thinkingLevel && settings.thinkingLevel !== "off"
+          ? { reasoning: settings.thinkingLevel }
+          : {}),
+      },
+    )
+    .catch(() => fail(`${route}: request failed`));
+  if (!result) return;
+  if (result.stopReason !== "stop") return fail(`${route}: stop reason ${result.stopReason}`);
   const raw = result.content
     .flatMap((p) => (p.type === "text" ? [p.text] : []))
     .join("\n")
     .trim();
   const name = normalizeGeneratedAutoTitle(raw);
-  if (result.stopReason !== "stop" || !name || /[\r\n]/.test(raw) || raw.length > 80) return;
+  if (!name) return fail(`${route}: empty title`);
+  if (/[\r\n]/.test(raw)) return fail(`${route}: multiline title`);
+  if (raw.length > 80) return fail(`${route}: ${raw.length} characters exceeds 80`);
   if (here.info.value.name !== current || read()?.turns !== turns) return;
   await chord((scope) => rename.setName({ name }, scope), ctx);
   Object.assign(

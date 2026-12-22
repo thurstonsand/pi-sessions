@@ -1,6 +1,6 @@
 {
   "name": "thurstonsand.sessions",
-  "version": "0.25.2",
+  "version": "0.26.0",
   "title": "Pi Sessions",
   "description": "For single-user Pis. Every agent can search and recall all indexed sessions, including private ones. Start a child from a briefing."
 }

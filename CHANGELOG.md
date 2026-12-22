@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.26.0] - 2026-12-22
+
 ### Added
 
 - On a [single-user Pi Roam](roam/README.md), every agent can search and recall all indexed sessions and subagent conversations, including private ones. Main agents can launch sessions across projects from a briefing. Pi Sessions refreshes Roam titles using the TUI's auto-title settings.

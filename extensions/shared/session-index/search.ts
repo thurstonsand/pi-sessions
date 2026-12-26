@@ -1,12 +1,12 @@
 import path from "node:path";
-import { type Static, Type } from "typebox";
+import { nullable, num, obj, oneOf, type Static, str } from "@earendil-works/pi-schema";
 import { normalizeSearchPath } from "../../session-search/normalize.ts";
+import { parseRows } from "../schema.ts";
 import {
   SEARCH_SNIPPET_ELLIPSIS,
   SEARCH_SNIPPET_MATCH_END,
   SEARCH_SNIPPET_MATCH_START,
 } from "../search-snippet.ts";
-import { parseTypeBoxRows } from "../typebox.ts";
 import {
   compactSearchValue,
   compactSessionId,
@@ -37,47 +37,56 @@ import {
   scoreTextHit,
 } from "./scoring.ts";
 
-const SESSION_LIST_ROW_SCHEMA = Type.Object({
-  sessionId: Type.String(),
-  sessionName: Type.String(),
-  sessionPath: Type.String(),
-  cwd: Type.String(),
-  repoRootsJson: Type.String(),
-  startedAt: Type.String(),
-  modifiedAt: Type.String(),
-  messageCount: Type.Number(),
-  parentSessionPath: NULLABLE_STRING_SCHEMA,
-  parentSessionId: NULLABLE_STRING_SCHEMA,
-  firstUserPrompt: NULLABLE_STRING_SCHEMA,
-  sessionOrigin: Type.Union([SESSION_ORIGIN_SCHEMA, Type.Null()]),
-  handoffBriefing: NULLABLE_STRING_SCHEMA,
-});
+const SESSION_LIST_ROW_SCHEMA = obj(
+  {
+    sessionId: str(),
+    sessionName: str(),
+    sessionPath: str(),
+    cwd: str(),
+    repoRootsJson: str(),
+    startedAt: str(),
+    modifiedAt: str(),
+    messageCount: num(),
+    parentSessionPath: NULLABLE_STRING_SCHEMA,
+    parentSessionId: NULLABLE_STRING_SCHEMA,
+    firstUserPrompt: NULLABLE_STRING_SCHEMA,
+    sessionOrigin: nullable(SESSION_ORIGIN_SCHEMA),
+    handoffBriefing: NULLABLE_STRING_SCHEMA,
+  },
+  { open: true },
+);
 
 type SessionListRow = Static<typeof SESSION_LIST_ROW_SCHEMA>;
 
-const SESSION_ID_ROW_SCHEMA = Type.Object({ sessionId: Type.String() });
+const SESSION_ID_ROW_SCHEMA = obj({ sessionId: str() }, { open: true });
 
-const SEARCH_CHUNK_ROW_SCHEMA = Type.Object({
-  chunkId: Type.Number(),
-  sessionId: Type.String(),
-  snippet: Type.String(),
-  entryId: Type.String(),
-  sourceKind: Type.String(),
-  ts: Type.String(),
-});
+const SEARCH_CHUNK_ROW_SCHEMA = obj(
+  {
+    chunkId: num(),
+    sessionId: str(),
+    snippet: str(),
+    entryId: str(),
+    sourceKind: str(),
+    ts: str(),
+  },
+  { open: true },
+);
 
 export type SearchChunkRow = Static<typeof SEARCH_CHUNK_ROW_SCHEMA>;
 
-const FILE_TOUCH_MATCH_ROW_SCHEMA = Type.Object({
-  sessionId: Type.String(),
-  entryId: NULLABLE_STRING_SCHEMA,
-  rawPath: Type.String(),
-  absPath: NULLABLE_STRING_SCHEMA,
-  cwdRelPath: NULLABLE_STRING_SCHEMA,
-  repoRelPath: NULLABLE_STRING_SCHEMA,
-  basename: Type.String(),
-  op: Type.Union([Type.Literal("read"), Type.Literal("changed")]),
-});
+const FILE_TOUCH_MATCH_ROW_SCHEMA = obj(
+  {
+    sessionId: str(),
+    entryId: NULLABLE_STRING_SCHEMA,
+    rawPath: str(),
+    absPath: NULLABLE_STRING_SCHEMA,
+    cwdRelPath: NULLABLE_STRING_SCHEMA,
+    repoRelPath: NULLABLE_STRING_SCHEMA,
+    basename: str(),
+    op: oneOf(["read", "changed"]),
+  },
+  { open: true },
+);
 
 type FileTouchMatchRow = Static<typeof FILE_TOUCH_MATCH_ROW_SCHEMA>;
 
@@ -170,7 +179,7 @@ export function searchSessions(
     if (queryTokens.some((token) => token.trim().length >= 8)) {
       const where = buildSessionWhereClause("s", filters);
       const excludes = buildExcludeClause(compiledQuery.excludes);
-      const rows = parseTypeBoxRows(
+      const rows = parseRows(
         SESSION_ID_ROW_SCHEMA,
         db
           .prepare(
@@ -268,7 +277,7 @@ function getFilteredSessionCandidates(
   const where = buildSessionWhereClause("s", filters);
   const orderDirection = options.sort === "modified_asc" ? "ASC" : "DESC";
 
-  return parseTypeBoxRows(
+  return parseRows(
     SESSION_LIST_ROW_SCHEMA,
     db
       .prepare(
@@ -448,7 +457,7 @@ function queryTextMatchRows(
   const where = buildSessionWhereClause("s", filters);
   const excludeClause = buildExcludeClause(excludes);
 
-  return parseTypeBoxRows(
+  return parseRows(
     SEARCH_CHUNK_ROW_SCHEMA,
     db
       .prepare(
@@ -507,7 +516,7 @@ function getCandidateFileTouches(
   const basenames = [...new Set(fileQueries.map((query) => query.basename))];
   const basenamePlaceholders = basenames.map(() => "?").join(", ");
 
-  return parseTypeBoxRows(
+  return parseRows(
     FILE_TOUCH_MATCH_ROW_SCHEMA,
     db
       .prepare(

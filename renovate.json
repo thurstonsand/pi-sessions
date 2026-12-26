@@ -49,7 +49,7 @@
       "groupSlug": "hk"
     },
     {
-      "description": "Roam bundles typebox and Pi's extension loader aliases it to its own copy. Keep both on the version Pi ships. The typebox pin test reports when that changes.",
+      "description": "Pi's extension loader hands extensions its own TypeBox. Type-check and test against the version Pi ships. The typebox pin test reports when that changes.",
       "matchManagers": ["npm"],
       "matchPackageNames": ["typebox"],
       "enabled": false

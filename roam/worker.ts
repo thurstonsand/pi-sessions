@@ -36,8 +36,11 @@ import {
 import { ModelProviderCode } from "@earendil-works/pi-roam/v1/worker/providers";
 import { SESSION_RECALL_OUTPUT_SCHEMA } from "../extensions/session-recall/tool-contract.ts";
 import { getToolCallFileTouchOp } from "../extensions/session-search/normalize.ts";
-import { SESSION_SEARCH_OUTPUT_SCHEMA } from "../extensions/session-search/tool-contract.ts";
-import { type Batch, briefingEntry, Handoff, Memory, Recall, Search } from "./contract.ts";
+import {
+  SESSION_SEARCH_OUTPUT_SCHEMA,
+  SESSION_SEARCH_PARAMETERS,
+} from "../extensions/session-search/tool-contract.ts";
+import { type Batch, briefingEntry, Handoff, Memory, Recall } from "./contract.ts";
 import { sessions } from "./plugin.ts";
 import { retitle, titleCommand } from "./title.ts";
 
@@ -269,7 +272,7 @@ export default defineFacet((host) => {
             name: "session_search",
             description:
               "Search all indexed sessions and subagents on this Pi by phrase, AND, OR, negation, files, repo, cwd or time. Omit query to browse. Use session_recall to ask about a hit.",
-            parameters: Search,
+            parameters: SESSION_SEARCH_PARAMETERS,
             replay: "safe",
             structuredOutputSchema: SESSION_SEARCH_OUTPUT_SCHEMA,
             execute: async (params, _api, ctx) =>

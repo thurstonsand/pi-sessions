@@ -20,8 +20,6 @@ import {
 import { sessions } from "./plugin.ts";
 
 export const briefingEntry = sessions.id("briefing");
-// Roam rejects TypeBox's non-enumerable metadata, including on nested schemas.
-export const Search = structuredClone({ ...SESSION_SEARCH_PARAMETERS });
 export const Recall = obj({ session: str({ min: 1 }), question: str({ min: 1 }) });
 const handoffFields = {
   title: str({ min: 1, max: 200 }),
@@ -57,7 +55,7 @@ export const Memory = sessions.remote("memory", {
   methods: {
     cursor: method(obj({ conversation: ConversationKey, upper: int(), subagent: bool() }), int()),
     append: method(Batch, int()),
-    search: method(Search, structuredClone({ ...SESSION_SEARCH_OUTPUT_SCHEMA })),
+    search: method(SESSION_SEARCH_PARAMETERS, SESSION_SEARCH_OUTPUT_SCHEMA),
     read: method(Recall, obj({ name: str(), text: str(), files: arr(str()) })),
     launch: method(
       obj({

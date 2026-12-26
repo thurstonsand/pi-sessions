@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync } from "node:fs";
-import { parseTypeBoxValue } from "../typebox.ts";
+import { parseValue } from "../schema.ts";
 import {
   INDEX_SCHEMA_VERSION,
   METADATA_ROW_SCHEMA,
@@ -182,7 +182,7 @@ function listMainObjects(db: SessionIndexDatabase, type: "view" | "virtual" | "t
       `SELECT name FROM pragma_table_list WHERE schema = 'main' AND type = ? AND name NOT LIKE 'sqlite_%'`,
     )
     .all(type)
-    .map((row) => parseTypeBoxValue(TABLE_NAME_ROW_SCHEMA, row, "Invalid table list row").name);
+    .map((row) => parseValue(TABLE_NAME_ROW_SCHEMA, row, "Invalid table list row").name);
 }
 
 export function setMetadata(db: SessionIndexDatabase, key: string, value: string): void {
@@ -197,7 +197,7 @@ export function getMetadata(db: SessionIndexDatabase, key: string): string | und
     return undefined;
   }
 
-  return parseTypeBoxValue(METADATA_ROW_SCHEMA, row, `Invalid metadata row for key ${key}`).value;
+  return parseValue(METADATA_ROW_SCHEMA, row, `Invalid metadata row for key ${key}`).value;
 }
 
 export function getIndexStatus(dbPath: string): SessionIndexStatus {
@@ -213,7 +213,7 @@ export function getIndexStatus(dbPath: string): SessionIndexStatus {
       return { dbPath, exists: true, schemaVersion: Number(schemaVersionRaw) };
     }
     const lastFullReindexAt = getMetadata(db, "indexed_at");
-    const sessionCountRow = parseTypeBoxValue(
+    const sessionCountRow = parseValue(
       ROW_COUNT_SCHEMA,
       db.prepare(`SELECT COUNT(*) as count FROM sessions`).get(),
       "Invalid session count row",

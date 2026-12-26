@@ -1,5 +1,5 @@
-import { type Static, Type } from "typebox";
-import { parseTypeBoxRows, parseTypeBoxValue } from "../typebox.ts";
+import { nullable, obj, type Static, str } from "@earendil-works/pi-schema";
+import { parseRows, parseValue } from "../schema.ts";
 import {
   NULLABLE_STRING_SCHEMA,
   parseRepoRoots,
@@ -10,19 +10,22 @@ import {
   type SessionRelatedSessionRow,
 } from "./common.ts";
 
-const SESSION_LINEAGE_QUERY_ROW_SCHEMA = Type.Object({
-  sessionId: Type.String(),
-  sessionPath: Type.String(),
-  sessionName: Type.String(),
-  firstUserPrompt: NULLABLE_STRING_SCHEMA,
-  cwd: Type.String(),
-  repoRootsJson: Type.String(),
-  modifiedAt: Type.String(),
-  parentSessionPath: NULLABLE_STRING_SCHEMA,
-  parentSessionId: NULLABLE_STRING_SCHEMA,
-  sessionOrigin: Type.Union([SESSION_ORIGIN_SCHEMA, Type.Null()]),
-  handoffBriefing: NULLABLE_STRING_SCHEMA,
-});
+const SESSION_LINEAGE_QUERY_ROW_SCHEMA = obj(
+  {
+    sessionId: str(),
+    sessionPath: str(),
+    sessionName: str(),
+    firstUserPrompt: NULLABLE_STRING_SCHEMA,
+    cwd: str(),
+    repoRootsJson: str(),
+    modifiedAt: str(),
+    parentSessionPath: NULLABLE_STRING_SCHEMA,
+    parentSessionId: NULLABLE_STRING_SCHEMA,
+    sessionOrigin: nullable(SESSION_ORIGIN_SCHEMA),
+    handoffBriefing: NULLABLE_STRING_SCHEMA,
+  },
+  { open: true },
+);
 
 function sessionLineageColumns(alias?: string): string {
   const prefix = alias ? `${alias}.` : "";
@@ -78,11 +81,7 @@ export function getSessionById(
   }
 
   return buildSessionLineageRow(
-    parseTypeBoxValue(
-      SESSION_LINEAGE_QUERY_ROW_SCHEMA,
-      row,
-      `Invalid session row for ${sessionId}`,
-    ),
+    parseValue(SESSION_LINEAGE_QUERY_ROW_SCHEMA, row, `Invalid session row for ${sessionId}`),
   );
 }
 
@@ -105,7 +104,7 @@ export function getSessionByPath(
   }
 
   return buildSessionLineageRow(
-    parseTypeBoxValue(
+    parseValue(
       SESSION_LINEAGE_QUERY_ROW_SCHEMA,
       row,
       `Invalid session row for path ${sessionPath}`,
@@ -193,7 +192,7 @@ function getChildrenOf(
   parents: SessionLineageRow[],
 ): SessionLineageRow[] {
   const parentIds = JSON.stringify(parents.map((parent) => parent.sessionId));
-  return parseTypeBoxRows(
+  return parseRows(
     SESSION_LINEAGE_QUERY_ROW_SCHEMA,
     db
       .prepare(

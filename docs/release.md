@@ -8,7 +8,7 @@ How `pi-sessions` is released to npm. This is the human companion to the `npm-re
 
 Pi reads both: for git and npm installs alike, it compares `package.json`'s version with the one it last saw and shows the newer `CHANGELOG.md` sections after an update. `CHANGELOG.md` ships in the npm package for that reason.
 
-`mise run release X.Y.Z` cuts a release, and pushing its `vX.Y.Z` tag starts `.github/workflows/release.yml`. That workflow first checks that the tag, `package.json` and the changelog's newest section name the same version, then runs CI, packs the package and publishes it with the `latest` dist-tag and provenance through npm Trusted Publishing (OIDC). CI never commits. There is no manual `npm publish`.
+`mise run release X.Y.Z` cuts a release, and pushing its `vX.Y.Z` tag starts `.github/workflows/release.yml`. That workflow first checks that the tag, `package.json` and the changelog's newest section name the same version, then runs CI, removes `devDependencies` from the packed `package.json`, and publishes it with the `latest` dist-tag and provenance through npm Trusted Publishing (OIDC). CI never commits. There is no manual `npm publish`.
 
 Versions follow semantic versioning: a release with any new feature (an `Added` entry), a raised Node, OS, or other non-Pi floor, or anything breaking is at least minor, and breaking is major from 1.0 on. Users are assumed to run the latest Pi, so a raised Pi floor with no user-facing change is a patch. Patch also covers fixes and dependency updates.
 
@@ -21,7 +21,7 @@ Versions follow semantic versioning: a release with any new feature (an `Added` 
    - commits `chore(release): X.Y.Z`;
    - creates the annotated tag `vX.Y.Z`, whose body is that changelog section from `scripts/extract-release-notes.sh`;
    - pushes `main` and the tag together.
-3. The `Release` workflow checks the version, runs CI, packs, and publishes to npm.
+3. The `Release` workflow checks the version, runs CI, drops `devDependencies`, packs, and publishes to npm.
 
 ## Notes
 

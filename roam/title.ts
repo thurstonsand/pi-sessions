@@ -21,7 +21,7 @@ import {
 } from "@earendil-works/pi-roam/v1/worker";
 import type { Holding } from "@earendil-works/pi-roam/v1/worker/harness";
 import type { ModelProviderRequests } from "@earendil-works/pi-roam/v1/worker/providers";
-import { Type } from "typebox";
+import { int, obj, opt } from "@earendil-works/pi-schema";
 import {
   normalizeGeneratedAutoTitle,
   titlePrompts,
@@ -30,14 +30,17 @@ import {
   AUTO_TITLE_STATE_SCHEMA,
   createAutoTitleState,
 } from "../extensions/session-auto-title/state.ts";
+import { parseValue } from "../extensions/shared/schema.ts";
 import { AutoTitleConfig, resolveAutoTitleSettings } from "../extensions/shared/title-settings.ts";
-import { parseTypeBoxValue } from "../extensions/shared/typebox.ts";
 import { autoTrigger, claudeCodeOffer } from "./title-policy.ts";
 
-const Settings = Type.Object({
-  sessions: Type.Optional(Type.Object({ autoTitle: Type.Optional(AutoTitleConfig) })),
-});
-const State = Type.Object({ turns: Type.Integer(), state: AUTO_TITLE_STATE_SCHEMA });
+const Settings = obj(
+  {
+    sessions: opt(obj({ autoTitle: opt(AutoTitleConfig) }, { open: true })),
+  },
+  { open: true },
+);
+const State = obj({ turns: int(), state: AUTO_TITLE_STATE_SCHEMA }, { open: true });
 
 function said(entry: EntryRecord) {
   const message = entry.model?.[0];
@@ -120,16 +123,14 @@ export async function retitle(
     "settings.json",
   );
   const config = existsSync(settingsPath)
-    ? parseTypeBoxValue(Settings, JSON.parse(readFileSync(settingsPath, "utf8")), settingsPath)
-        .sessions?.autoTitle
+    ? parseValue(Settings, JSON.parse(readFileSync(settingsPath, "utf8")), settingsPath).sessions
+        ?.autoTitle
     : undefined;
   if (config?.enable === false) return;
   const settings = resolveAutoTitleSettings(config);
   const path = join(runtime.dir, "pi-sessions-title.json");
   const read = () =>
-    existsSync(path)
-      ? parseTypeBoxValue(State, JSON.parse(readFileSync(path, "utf8")), path)
-      : undefined;
+    existsSync(path) ? parseValue(State, JSON.parse(readFileSync(path, "utf8")), path) : undefined;
   const previous = read();
   const state = previous?.state ?? createAutoTitleState();
   const turns = (previous?.turns ?? 0) + 1;

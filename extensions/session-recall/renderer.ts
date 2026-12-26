@@ -6,8 +6,8 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 import { type Component, Text } from "@earendil-works/pi-tui";
 import { ExpandableContentLayout } from "../shared/rendering/expandable-content-layout.ts";
+import { safeParseValue } from "../shared/schema.ts";
 import { formatSessionTitleOrShortId } from "../shared/session-ui.ts";
-import { safeParseTypeBoxValue } from "../shared/typebox.ts";
 import { buildSessionRecallPresentation } from "./presenter.ts";
 import {
   SESSION_RECALL_PROGRESS_DETAILS_SCHEMA,
@@ -40,7 +40,7 @@ export function renderSessionRecallResult(
   }
 
   if (options.isPartial) {
-    const details = safeParseTypeBoxValue(SESSION_RECALL_PROGRESS_DETAILS_SCHEMA, result.details);
+    const details = safeParseValue(SESSION_RECALL_PROGRESS_DETAILS_SCHEMA, result.details);
     const lines = [theme.bold(theme.fg("warning", "Reading session..."))];
     if (details) {
       const identity = formatSessionTitleOrShortId(details.sessionName, details.sessionId);
@@ -52,7 +52,7 @@ export function renderSessionRecallResult(
     return new Text(lines.join("\n"), 0, 0);
   }
 
-  const details = safeParseTypeBoxValue(SESSION_RECALL_RESULT_DETAILS_SCHEMA, result.details);
+  const details = safeParseValue(SESSION_RECALL_RESULT_DETAILS_SCHEMA, result.details);
   if (!details) {
     return new Text(content.text, 0, 0);
   }

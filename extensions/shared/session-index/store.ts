@@ -1,6 +1,6 @@
 import path from "node:path";
-import { type Static, Type } from "typebox";
-import { parseTypeBoxValue } from "../typebox.ts";
+import { nullable, num, obj, type Static, str } from "@earendil-works/pi-schema";
+import { parseValue } from "../schema.ts";
 import {
   INDEX_SCHEMA_VERSION,
   NULLABLE_STRING_SCHEMA,
@@ -12,25 +12,28 @@ import {
   type SessionTextChunkRow,
 } from "./common.ts";
 
-const SESSION_ROW_QUERY_SCHEMA = Type.Object({
-  sessionId: Type.String(),
-  sessionPath: Type.String(),
-  sessionName: Type.String(),
-  firstUserPrompt: NULLABLE_STRING_SCHEMA,
-  cwd: Type.String(),
-  repoRootsJson: Type.String(),
-  startedAt: Type.String(),
-  modifiedAt: Type.String(),
-  messageCount: Type.Number(),
-  entryCount: Type.Number(),
-  parentSessionPath: NULLABLE_STRING_SCHEMA,
-  parentSessionId: NULLABLE_STRING_SCHEMA,
-  sessionOrigin: Type.Union([SESSION_ORIGIN_SCHEMA, Type.Null()]),
-  handoffBriefing: NULLABLE_STRING_SCHEMA,
-  indexedFileSize: Type.Union([Type.Number(), Type.Null()]),
-  indexedFileMtimeMs: Type.Union([Type.Number(), Type.Null()]),
-  indexedFileAnchor: NULLABLE_STRING_SCHEMA,
-});
+const SESSION_ROW_QUERY_SCHEMA = obj(
+  {
+    sessionId: str(),
+    sessionPath: str(),
+    sessionName: str(),
+    firstUserPrompt: NULLABLE_STRING_SCHEMA,
+    cwd: str(),
+    repoRootsJson: str(),
+    startedAt: str(),
+    modifiedAt: str(),
+    messageCount: num(),
+    entryCount: num(),
+    parentSessionPath: NULLABLE_STRING_SCHEMA,
+    parentSessionId: NULLABLE_STRING_SCHEMA,
+    sessionOrigin: nullable(SESSION_ORIGIN_SCHEMA),
+    handoffBriefing: NULLABLE_STRING_SCHEMA,
+    indexedFileSize: nullable(num()),
+    indexedFileMtimeMs: nullable(num()),
+    indexedFileAnchor: NULLABLE_STRING_SCHEMA,
+  },
+  { open: true },
+);
 
 function sessionRowBindings(row: SessionRow, indexSource: string) {
   return [
@@ -155,7 +158,7 @@ export function getSessionRowByPath(
   }
 
   return buildSessionRow(
-    parseTypeBoxValue(SESSION_ROW_QUERY_SCHEMA, row, `Invalid session row for path ${sessionPath}`),
+    parseValue(SESSION_ROW_QUERY_SCHEMA, row, `Invalid session row for path ${sessionPath}`),
   );
 }
 

@@ -31,7 +31,7 @@ Pi loads extension code directly from TypeScript source. Only the detached messa
 ## Code Style
 
 - All extension registration (`pi.on`, `pi.register*`) should exist only in `install.ts` files. Implementations should be in sibling modules.
-- Use TypeBox to ensure runtime type safety
+- Ensure runtime type safety with a schema: `@earendil-works/pi-schema` through `extensions/shared/schema.ts` in any module `roam/` reaches, TypeBox through `extensions/shared/typebox.ts` in modules only Pi loads. Pi supplies TypeBox and Roam doesn't. pi-schema objects are closed unless you pass `{ open: true }`
 - Do not change production types to make tests easier; mock the real type instead.
 - Treat the SQLite index as a read-layer cache; anything durable must be stored within the session file directly
 - Never be afraid to break backwards compatibility if it serves to better solve the current goal

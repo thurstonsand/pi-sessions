@@ -57,6 +57,11 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # Roam installs a plugin by running npm inside the unpacked package, where npm looks up
+      # devDependencies even with --omit=dev and fails when a registry refuses any of them.
+      - name: Drop devDependencies from the published package
+        run: npm pkg delete devDependencies
+
       - name: Pack dry run
         run: npm pack --dry-run
 

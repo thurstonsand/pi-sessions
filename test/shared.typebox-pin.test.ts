@@ -3,10 +3,10 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
-// Roam bundles this dependency. The TUI hands extensions its own virtual module.
-// A skew between them is invisible at runtime and shows up as schemas that
-// typecheck here and misbehave under pi, so pin it and let this test say when the
-// pin goes stale: bump `typebox` to whatever pi's next release depends on.
+// Pi hands extensions its own TypeBox. A skew from the copy installed here is invisible at
+// runtime and shows up as schemas that typecheck here and misbehave under pi, so pin it and
+// let this test say when the pin goes stale: bump `typebox` to whatever pi's next release
+// depends on.
 const packageRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
 
 function readJson<T>(path: string): T {
@@ -24,7 +24,7 @@ describe("typebox pin", () => {
   });
 
   it("declares that version exactly, so npm update cannot float off it", () => {
-    const local = readJson<{ dependencies: { typebox: string } }>("package.json");
-    expect(local.dependencies.typebox).toBe(piPinnedVersion);
+    const local = readJson<{ devDependencies: { typebox: string } }>("package.json");
+    expect(local.devDependencies.typebox).toBe(piPinnedVersion);
   });
 });

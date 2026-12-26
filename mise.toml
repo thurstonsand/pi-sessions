@@ -49,8 +49,8 @@ description = "Lint TypeScript, JSON and Markdown"
 run = "biome check ."
 
 [tasks."lint:roam"]
-description = "Check the package against Pi Roam's plugin rules"
-run = "pi-roam plugin check ."
+description = "Check the package against Pi Roam's plugin rules and build its plugin from the packed package"
+run = ["pi-roam plugin check .", "node scripts/check-roam-build.ts"]
 
 [tasks."lint:actions"]
 description = "Lint GitHub Actions workflows"

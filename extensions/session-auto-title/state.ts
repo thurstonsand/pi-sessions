@@ -1,27 +1,23 @@
 import type { SessionEntry } from "@earendil-works/pi-coding-agent";
-import { type Static, Type } from "typebox";
-import { safeParseTypeBoxValue } from "../shared/typebox.ts";
+import { int, lit, obj, oneOf, opt, type Static, str } from "@earendil-works/pi-schema";
+import { safeParseValue } from "../shared/schema.ts";
 
 export const AUTO_TITLE_STATE_CUSTOM_TYPE = "pi-sessions.auto-title";
 export const AUTO_TITLE_STATE_VERSION = 1;
 
-export const AUTO_TITLE_MODE_SCHEMA = Type.Union([
-  Type.Literal("active"),
-  Type.Literal("paused_manual"),
-]);
-export const AUTO_TITLE_TRIGGER_SCHEMA = Type.Union([
-  Type.Literal("initial"),
-  Type.Literal("periodic"),
-  Type.Literal("manual"),
-]);
-export const AUTO_TITLE_STATE_SCHEMA = Type.Object({
-  version: Type.Literal(AUTO_TITLE_STATE_VERSION),
-  mode: AUTO_TITLE_MODE_SCHEMA,
-  lastAutoTitle: Type.Optional(Type.String()),
-  lastAppliedUserTurnCount: Type.Optional(Type.Integer({ minimum: 1 })),
-  lastTrigger: Type.Optional(AUTO_TITLE_TRIGGER_SCHEMA),
-  updatedAt: Type.String(),
-});
+export const AUTO_TITLE_MODE_SCHEMA = oneOf(["active", "paused_manual"]);
+export const AUTO_TITLE_TRIGGER_SCHEMA = oneOf(["initial", "periodic", "manual"]);
+export const AUTO_TITLE_STATE_SCHEMA = obj(
+  {
+    version: lit(AUTO_TITLE_STATE_VERSION),
+    mode: AUTO_TITLE_MODE_SCHEMA,
+    lastAutoTitle: opt(str()),
+    lastAppliedUserTurnCount: opt(int({ minimum: 1 })),
+    lastTrigger: opt(AUTO_TITLE_TRIGGER_SCHEMA),
+    updatedAt: str(),
+  },
+  { open: true },
+);
 
 export type AutoTitleMode = Static<typeof AUTO_TITLE_MODE_SCHEMA>;
 export type AutoTitleTrigger = Static<typeof AUTO_TITLE_TRIGGER_SCHEMA>;
@@ -47,7 +43,7 @@ export function createAutoTitleState(options?: {
 }
 
 export function parseAutoTitleState(value: unknown): AutoTitlePersistedState | undefined {
-  return safeParseTypeBoxValue(AUTO_TITLE_STATE_SCHEMA, value);
+  return safeParseValue(AUTO_TITLE_STATE_SCHEMA, value);
 }
 
 export function getLatestAutoTitleState(

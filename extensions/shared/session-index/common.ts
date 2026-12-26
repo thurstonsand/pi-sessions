@@ -1,6 +1,6 @@
-import { Type } from "typebox";
+import { arr, nullable, num, obj, oneOf, str } from "@earendil-works/pi-schema";
 import type { FileTouchOp, FileTouchSource, PathScope } from "../../session-search/normalize.ts";
-import { safeParseTypeBoxJson } from "../typebox.ts";
+import { safeParseJson } from "../schema.ts";
 import type { SqliteDatabase } from "./sqlite.ts";
 
 export const INDEX_SCHEMA_VERSION = 17;
@@ -147,34 +147,40 @@ export interface SessionIndexStatus {
 
 export type SessionIndexDatabase = SqliteDatabase;
 
-export const NULLABLE_STRING_SCHEMA = Type.Union([Type.String(), Type.Null()]);
-export const SESSION_ORIGIN_SCHEMA = Type.Union([
-  Type.Literal("handoff"),
-  Type.Literal("subagent"),
-  Type.Literal("fork"),
-  Type.Literal("unknown_child"),
+export const NULLABLE_STRING_SCHEMA = nullable(str());
+export const SESSION_ORIGIN_SCHEMA = oneOf(["handoff", "subagent", "fork", "unknown_child"]);
+export const SESSION_LINEAGE_RELATION_SCHEMA = oneOf([
+  "self",
+  "parent",
+  "ancestor",
+  "child",
+  "descendant",
+  "sibling",
+  "ancestor_sibling",
 ]);
-export const SESSION_LINEAGE_RELATION_SCHEMA = Type.Union([
-  Type.Literal("self"),
-  Type.Literal("parent"),
-  Type.Literal("ancestor"),
-  Type.Literal("child"),
-  Type.Literal("descendant"),
-  Type.Literal("sibling"),
-  Type.Literal("ancestor_sibling"),
-]);
-export const ROW_COUNT_SCHEMA = Type.Object({
-  count: Type.Number(),
-});
-export const METADATA_ROW_SCHEMA = Type.Object({
-  value: Type.String(),
-});
-export const TABLE_NAME_ROW_SCHEMA = Type.Object({
-  name: Type.String(),
-});
+export const ROW_COUNT_SCHEMA = obj(
+  {
+    count: num(),
+  },
+  { open: true },
+);
+export const METADATA_ROW_SCHEMA = obj(
+  {
+    value: str(),
+  },
+  { open: true },
+);
+export const TABLE_NAME_ROW_SCHEMA = obj(
+  {
+    name: str(),
+  },
+  { open: true },
+);
+
+const REPO_ROOTS_SCHEMA = arr(str());
 
 export function parseRepoRoots(value: string): string[] {
-  return safeParseTypeBoxJson(Type.Array(Type.String()), value) ?? [];
+  return safeParseJson(REPO_ROOTS_SCHEMA, value) ?? [];
 }
 
 export function escapeLikePrefix(value: string): string {

@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { parseTypeBoxValue } from "../typebox.ts";
+import { parseValue } from "../schema.ts";
 import {
   INDEX_SCHEMA_VERSION,
   ROW_COUNT_SCHEMA,
@@ -97,7 +97,7 @@ function openValidatedSessionIndex(
 export function getIndexStatusFromDb(dbPath: string, db: SessionIndexDatabase): SessionIndexStatus {
   const schemaVersionRaw = getMetadata(db, "schema_version");
   const lastFullReindexAt = getMetadata(db, "indexed_at");
-  const sessionCountRow = parseTypeBoxValue(
+  const sessionCountRow = parseValue(
     ROW_COUNT_SCHEMA,
     db.prepare(`SELECT COUNT(*) as count FROM sessions`).get(),
     "Invalid session count row",

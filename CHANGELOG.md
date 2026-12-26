@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Pi no longer warns at startup that Pi Sessions must declare `typebox` in `peerDependencies`. The package now takes TypeBox from Pi and carries the one schema library its Pi Roam plugin needs ([#118](https://github.com/thurstonsand/pi-sessions/issues/118), thanks [@ruttybob](https://github.com/ruttybob)).
+- The [folder install](roam/README.md#install) for Pi Roam builds without npm works on a clean machine. It used to leave the plugin unable to build, and it downloaded all of Pi. It now downloads only `pi-sessions`.
+- Installing in Pi Roam with `npm:pi-sessions` works when your npm registry blocks other packages. npm used to look up this package's development tools and fail if any was refused.
+
 ## [0.26.0] - 2026-12-22
 
 ### Added

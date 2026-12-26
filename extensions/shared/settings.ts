@@ -59,7 +59,7 @@ const SESSION_FILE_SETTINGS_SCHEMA = Type.Object({
       dir: Type.Optional(Type.String()),
     }),
   ),
-  autoTitle: Type.Optional(AutoTitleConfig),
+  autoTitle: Type.Optional(Type.Unsafe<AutoTitleConfig>(AutoTitleConfig)),
   recall: Type.Optional(
     Type.Object({
       enable: Type.Optional(Type.Boolean()),

@@ -3,9 +3,9 @@ import { existsSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSyn
 import { basename, dirname, join } from "node:path";
 import { setTimeout as delay, setImmediate as yieldToEventLoop } from "node:timers/promises";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
-import { type Static, Type } from "typebox";
+import { int, num, obj, type Static, str } from "@earendil-works/pi-schema";
 import { listSessionFiles } from "../../session-search/extract.ts";
-import { parseTypeBoxValue } from "../typebox.ts";
+import { parseValue } from "../schema.ts";
 import { withSessionIndex } from "./access.ts";
 import { INDEX_SCHEMA_VERSION, ROW_COUNT_SCHEMA, type SessionIndexDatabase } from "./common.ts";
 import {
@@ -28,12 +28,15 @@ const BUILD = `index-v${INDEX_SCHEMA_VERSION}:${createHash("sha256")
   )
   .digest("hex")
   .slice(0, 16)}`;
-const FAILURE_SCHEMA = Type.Object({
-  attempts: Type.Integer({ minimum: 1 }),
-  nextAllowedAt: Type.Number(),
-  error: Type.String(),
-  build: Type.String(),
-});
+const FAILURE_SCHEMA = obj(
+  {
+    attempts: int({ minimum: 1 }),
+    nextAllowedAt: num(),
+    error: str(),
+    build: str(),
+  },
+  { open: true },
+);
 export type IndexRecoveryFailure = Static<typeof FAILURE_SCHEMA>;
 export interface ReindexResult {
   sessionCount: number;
@@ -98,7 +101,7 @@ export function readIndexRecoveryFailure(indexPath: string): IndexRecoveryFailur
     if (error instanceof Error && "code" in error && error.code === "ENOENT") return undefined;
     throw error;
   }
-  return parseTypeBoxValue(FAILURE_SCHEMA, JSON.parse(raw), "Invalid index recovery record");
+  return parseValue(FAILURE_SCHEMA, JSON.parse(raw), "Invalid index recovery record");
 }
 
 export function getIndexRecoveryMessage(indexPath: string): string | undefined {
@@ -376,7 +379,7 @@ async function reconcile(indexPath: string, sessionsDir: string): Promise<Reinde
     ({ db }) => {
       db.transaction(() => setMetadata(db, "reconciled_at", new Date().toISOString()));
       const count = (table: string) =>
-        parseTypeBoxValue(
+        parseValue(
           ROW_COUNT_SCHEMA,
           db.prepare(`SELECT COUNT(*) AS count FROM ${table}`).get(),
           "Invalid index count",

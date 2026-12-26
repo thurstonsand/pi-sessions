@@ -1,4 +1,4 @@
-import { type Static, Type } from "typebox";
+import { arr, int, num, obj, oneOf, opt, type Static, str } from "@earendil-works/pi-schema";
 import { stripSearchSnippetMarkers } from "../shared/search-snippet.ts";
 import {
   SESSION_LINEAGE_RELATION_SCHEMA,
@@ -8,65 +8,48 @@ import {
   type SessionIndexStatus,
 } from "../shared/session-index/common.ts";
 
-const closed = { additionalProperties: false } as const;
-export const SESSION_SEARCH_PARAMETERS = Type.Object(
-  {
-    query: Type.Optional(
-      Type.String({
-        description:
-          "Use plain adjacent terms for normal search. Supports quoted phrases, AND/OR/NOT, parentheses, and -term negation when matching needs to be stricter.",
-      }),
-    ),
-    files: Type.Optional(
-      Type.Object(
-        {
-          touched: Type.Optional(
-            Type.Array(Type.String({ description: "File path read or changed in the session" })),
-          ),
-          changed: Type.Optional(
-            Type.Array(Type.String({ description: "File path changed in the session" })),
-          ),
-        },
-        closed,
+export const SESSION_SEARCH_PARAMETERS = obj({
+  query: opt(
+    str({
+      description:
+        "Use plain adjacent terms for normal search. Supports quoted phrases, AND/OR/NOT, parentheses, and -term negation when matching needs to be stricter.",
+    }),
+  ),
+  files: opt(
+    obj({
+      touched: opt(arr(str({ description: "File path read or changed in the session" }))),
+      changed: opt(arr(str({ description: "File path changed in the session" }))),
+    }),
+  ),
+  repo: opt(str({ description: "Git repository touched in the session" })),
+  cwd: opt(str({ description: "Directory of the session" })),
+  time: opt(
+    obj({
+      after: opt(
+        str({
+          description: "Inclusive lower bound for the session activity interval, in ISO format",
+        }),
       ),
-    ),
-    repo: Type.Optional(Type.String({ description: "Git repository touched in the session" })),
-    cwd: Type.Optional(Type.String({ description: "Directory of the session" })),
-    time: Type.Optional(
-      Type.Object(
-        {
-          after: Type.Optional(
-            Type.String({
-              description: "Inclusive lower bound for the session activity interval, in ISO format",
-            }),
-          ),
-          before: Type.Optional(
-            Type.String({
-              description: "Inclusive upper bound for the session activity interval, in ISO format",
-            }),
-          ),
-        },
-        closed,
+      before: opt(
+        str({
+          description: "Inclusive upper bound for the session activity interval, in ISO format",
+        }),
       ),
-    ),
-    sort: Type.Optional(
-      Type.Union(
-        [Type.Literal("relevance"), Type.Literal("modified_desc"), Type.Literal("modified_asc")],
-        {
-          description:
-            "Display order for returned matches: `relevance`, `modified_desc`, or `modified_asc`. Defaults to `relevance` when a query is present and `modified_desc` otherwise.",
-        },
-      ),
-    ),
-    kind: Type.Optional(
-      Type.Union([Type.Literal("user"), Type.Literal("subagent")], {
-        description: "Filter by session kind",
-      }),
-    ),
-    limit: Type.Optional(Type.Integer({ minimum: 1, description: "Number of matches to return" })),
-  },
-  closed,
-);
+    }),
+  ),
+  sort: opt(
+    oneOf(["relevance", "modified_desc", "modified_asc"], {
+      description:
+        "Display order for returned matches: `relevance`, `modified_desc`, or `modified_asc`. Defaults to `relevance` when a query is present and `modified_desc` otherwise.",
+    }),
+  ),
+  kind: opt(
+    oneOf(["user", "subagent"], {
+      description: "Filter by session kind",
+    }),
+  ),
+  limit: opt(int({ minimum: 1, description: "Number of matches to return" })),
+});
 export type SessionSearchToolParams = Static<typeof SESSION_SEARCH_PARAMETERS>;
 
 export type SessionSearchResult = SearchSessionResult;
@@ -77,23 +60,29 @@ export interface SessionSearchToolDetails {
   status?: SessionIndexStatus | undefined;
 }
 
-export const SESSION_SEARCH_OUTPUT_SCHEMA = Type.Object({
-  results: Type.Array(
-    Type.Object({
-      session_id: Type.String(),
-      session_name: Type.String(),
-      cwd: Type.String(),
-      started_at: Type.String(),
-      modified_at: Type.String(),
-      message_count: Type.Number(),
-      snippet: Type.String(),
-      hit_count: Type.Number(),
-      session_origin: Type.Optional(SESSION_ORIGIN_SCHEMA),
-      relation: Type.Optional(SESSION_LINEAGE_RELATION_SCHEMA),
-      parent_session_id: Type.Optional(Type.String()),
-    }),
-  ),
-});
+export const SESSION_SEARCH_OUTPUT_SCHEMA = obj(
+  {
+    results: arr(
+      obj(
+        {
+          session_id: str(),
+          session_name: str(),
+          cwd: str(),
+          started_at: str(),
+          modified_at: str(),
+          message_count: num(),
+          snippet: str(),
+          hit_count: num(),
+          session_origin: opt(SESSION_ORIGIN_SCHEMA),
+          relation: opt(SESSION_LINEAGE_RELATION_SCHEMA),
+          parent_session_id: opt(str()),
+        },
+        { open: true },
+      ),
+    ),
+  },
+  { open: true },
+);
 
 export type SessionSearchOutput = Static<typeof SESSION_SEARCH_OUTPUT_SCHEMA>;
 

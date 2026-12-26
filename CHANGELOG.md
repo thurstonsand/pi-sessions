@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.26.1] - 2026-12-26
+
 ### Fixed
 
 - Pi no longer warns at startup that Pi Sessions must declare `typebox` in `peerDependencies`. The package now takes TypeBox from Pi and carries the one schema library its Pi Roam plugin needs ([#118](https://github.com/thurstonsand/pi-sessions/issues/118), thanks [@ruttybob](https://github.com/ruttybob)).

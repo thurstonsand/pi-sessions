@@ -1,5 +1,5 @@
 import type { KindName } from "@earendil-works/pi-roam/v1";
-import type { ModelId, ProviderId } from "@earendil-works/pi-roam/v1/providers";
+import type { ModelId, ProviderId, ProviderRows } from "@earendil-works/pi-roam/v1/providers";
 import { expect, it } from "vitest";
 import { createAutoTitleState } from "../../extensions/session-auto-title/state.ts";
 import { autoTrigger, claudeCodeOffer } from "../title-policy.ts";
@@ -27,7 +27,7 @@ it.each(["pi.providers.zen", "pi.radius.models"])(
       thing: `provider-${i}` as ProviderId,
       granted: new Set(["use"]),
     }));
-    const rows = things.map(({ thing }) => ({
+    const rows = things.map<ProviderRows>(({ thing }) => ({
       provider: thing,
       name: "Claude Code",
       providerName: "Claude Code",
@@ -36,6 +36,7 @@ it.each(["pi.providers.zen", "pi.radius.models"])(
           model,
           name: "Haiku",
           reasoning: true,
+          thinkingLevels: ["off", "low", "medium", "high"],
           contextWindow: 1000000,
           cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
         },

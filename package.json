@@ -2,7 +2,7 @@
   "name": "pi-sessions",
   "version": "0.26.1",
   "type": "module",
-  "description": "Pi session search, ask, handoff, messaging, auto-titling, and indexing tools",
+  "description": "For single-user Pis. Every agent can search and recall all indexed sessions, including private ones. Start a child from a briefing.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -13,7 +13,8 @@
     "url": "https://github.com/thurstonsand/pi-sessions/issues"
   },
   "keywords": [
-    "pi-package"
+    "pi-package",
+    "pi-roam-plugin"
   ],
   "engines": {
     "node": ">=24"

@@ -33,31 +33,7 @@ Ask the user to confirm the target version unless they already specified it.
 
 ## 2. Prepare release notes
 
-Review and complete the entries under `## [Unreleased]` at the top of `CHANGELOG.md`, Keep a Changelog style. `mise run release` turns that heading into `## [X.Y.Z] - YYYY-MM-DD`:
-
-```md
-## [Unreleased]
-
-- **Short feature title** - One-sentence description of the headline capability.
-
-### Added
-
-- User-facing addition.
-
-### Changed
-
-- User-facing behavior change, including breaking changes (spell out the impact and migration in the bullet itself).
-
-### Fixed
-
-- User-facing bug fix.
-
-### Removed
-
-- User-facing removal.
-```
-
-Only include the headline bullets for releases with a genuine headline capability worth calling out up top; skip them for patch releases, dependency bumps, or single-bullet changes. Only include the other sections that apply; omit empty ones. Keep notes concise. Do not dump every internal refactor. Prefer what a user needs to know.
+Review and complete the entries under `## [Unreleased]` at the top of `CHANGELOG.md`. `mise run release` turns that heading into `## [X.Y.Z] - YYYY-MM-DD`.
 
 If the user edits or cleans up the release notes, keep their final `CHANGELOG.md` text; the tag body comes from it.
 

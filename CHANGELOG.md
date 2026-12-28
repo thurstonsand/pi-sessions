@@ -4,7 +4,7 @@
 
 ### Changed
 
-- Pi Sessions is discoverable in npm searches for Pi Roam plugins, alongside the existing Pi package listing.
+- Pi Sessions now also appears in npm searches for Pi Roam plugins
 
 ## [0.26.1] - 2026-12-26
 

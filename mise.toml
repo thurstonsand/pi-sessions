@@ -12,7 +12,7 @@ experimental = true
 enter = "mise bootstrap --yes --quiet"
 
 [tools]
-hk = "2.18.0"
+hk = "2.19.0"
 # hk's check and fix hooks run arbitre, which runs shellcheck over every `run:` script. Renovate
 # does not know mise's `arbitre` shorthand, so the backend is spelled out.
 "github:jdx/arbitre" = "3.1.0"

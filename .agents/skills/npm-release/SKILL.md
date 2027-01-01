@@ -11,16 +11,14 @@ Use this skill when preparing and publishing a new release for `pi-sessions`.
 
 - Release from `main`.
 - npm publishing is tag-driven through `.github/workflows/release.yml`.
-- Record the changelog in `CHANGELOG.md`: pending entries under `## [Unreleased]`, releases as `## [X.Y.Z] - YYYY-MM-DD`, newest first.
 - `package.json` on `main` carries the newest released version. `mise run release X.Y.Z` moves the Unreleased entries into a dated section, sets the version, commits, tags and pushes; nothing else bumps the version, and CI never commits.
-- The annotated tag body is the release's `CHANGELOG.md` section, which `mise run release` extracts.
 - Stable releases are `vX.Y.Z` tags.
 - Stable package tags are immutable. Never force-push a stable release tag.
 - The GitHub Action checks that the tag, `package.json` and the changelog's newest section agree, then publishes with provenance through npm Trusted Publishing (OIDC).
 
 ## 1. Inspect release state
 
-- Check the current git state before touching anything. If the working tree has unrelated changes, leave them alone. If release-relevant changes are uncommitted, ask whether they belong in the release before proceeding.
+- Check the current git state before touching anything. The release task needs a clean tree, so ask the user what to do with any uncommitted changes.
 - Inspect changes since the latest stable tag.
 - Summarize:
   - user-facing features and fixes
@@ -31,11 +29,9 @@ Use this skill when preparing and publishing a new release for `pi-sessions`.
 
 Ask the user to confirm the target version unless they already specified it.
 
-## 2. Prepare release notes
+## 2. Write the release notes
 
-Review and complete the entries under `## [Unreleased]` at the top of `CHANGELOG.md`. `mise run release` turns that heading into `## [X.Y.Z] - YYYY-MM-DD`.
-
-If the user edits or cleans up the release notes, keep their final `CHANGELOG.md` text; the tag body comes from it.
+Write them under `## [Unreleased]` in `CHANGELOG.md`, and leave that heading for the release task to date.
 
 If release mechanics change, update this skill and `docs/release.md`.
 

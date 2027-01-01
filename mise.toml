@@ -62,12 +62,24 @@ run = "node scripts/check-changelog.ts"
 
 # `npm ci` installs what the lockfile says without re-resolving it, so a lockfile npm can no longer
 # resolve still passes CI; Renovate and bootstrap run the resolver and would hit ERESOLVE.
+# It resolves a copy, because rewriting the lockfile in place would make a stale one look like an
+# intended, unstaged change on the next run.
 [tasks."lint:lockfile"]
 description = "Verify npm still resolves package.json to the committed lockfile"
-run = [
-  "npm install --package-lock-only --ignore-scripts --no-audit --no-fund",
-  "git diff --exit-code package-lock.json",
-]
+run = '''
+resolved="$(mktemp -d)"
+trap 'rm -rf "$resolved"' EXIT
+cp package.json package-lock.json .npmrc "$resolved"
+npm install --prefix "$resolved" --package-lock-only --ignore-scripts --no-audit --no-fund
+if ! git diff --no-index --exit-code package-lock.json "$resolved/package-lock.json"; then
+  echo "npm resolves package.json to a different lockfile, shown above. Run npm install --package-lock-only and review the change." >&2
+  exit 1
+fi
+if ! git diff --quiet package-lock.json; then
+  echo "package-lock.json matches package.json but has unstaged changes. If you meant to change it, run git add package-lock.json, then run this check again." >&2
+  exit 1
+fi
+'''
 
 [tasks."lint:broker"]
 description = "Verify the committed broker build matches its source"

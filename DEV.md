@@ -48,17 +48,4 @@ Pi loads extension code directly from TypeScript source. Only the detached messa
 
 ## Project structure
 
-- **Composition root**: `extensions/pi-sessions.ts`; feature-toggle and dependency-wiring logic. Should be the only place where `session_start`/`session_shutdown` subscription exists; its `resources_discover` subscription marks the session ready once every extension has started.
-- **Shared ports** at `extensions/shared/composition.ts`.
-- **Session search**: `extensions/session-search/install.ts`; result rendering at `extensions/session-search/renderer.ts`; core logic at `extensions/session-search/` and `extensions/shared/session-index/`.
-- **Session recall**: `extensions/session-recall/install.ts`; navigation agent logic at `extensions/session-recall/`; retrieval support at `extensions/shared/session-index/`.
-- **Session index**: `extensions/session-index/install.ts`; recovery and reconciliation at `extensions/shared/session-index/recovery.ts`.
-- **Session hooks**: `extensions/session-hooks/install.ts`; incremental sync at `extensions/shared/session-index/sync.ts`. Startup/switch sync runs independently of feature toggles.
-- **Session handoff**: `extensions/session-handoff/install.ts`; core logic at `extensions/session-handoff/`.
-- **Hosts**: peer-ownership event contract with optional recall ownership and synchronous registration at `extensions/hosts/`; the composition root discovers claims at each session start before registering peer and recall tools. `hosts/install.ts` owns late recall registration and active-tool transitions.
-- **Session messaging**: `extensions/session-messaging/install.ts` owns transport; `directory.ts` implements peer and subagent addressability. `pi/directory-tools.ts` builds both sets through shared tool execution and presenters; `pi/install.ts` owns late registration and active-tool transitions. `message-router.ts` only coordinates owned subagent wake/recovery, never host ownership.
-- **Lineage**: public custom-entry schema at `extensions/shared/lineage.ts`; extraction at `extensions/session-search/extract.ts`, incremental/full indexing at `extensions/shared/session-index/sync.ts`.
-- **Session reference picker**: `extensions/session-handoff/install.ts`; core logic at `extensions/session-handoff/picker.ts` and `extensions/session-handoff/query.ts`.
-- **Session auto-title**: `extensions/session-auto-title/install.ts`; core logic at `extensions/session-auto-title/`.
-- **Subagents**: `extensions/subagents/install.ts`; worker runtimes (tmux, Herdr) at `extensions/subagents/worker-runtime.ts` over `extensions/shared/tmux.ts` and `extensions/shared/herdr.ts`; launch and wake behavior, task reporting, recursive child lifecycle, classification, roster traversal, and lifecycle reconciliation at `extensions/subagents/`.
-- **Shared utilities**: no primary entrypoint; core logic at `extensions/shared/`.
+Each feature is a directory under `extensions/`, entered through its `install.ts`. Shared code, including the session index, is in `extensions/shared/`. `extensions/pi-sessions.ts` is the composition root: it owns feature toggles, dependency wiring, and the only `session_start` and `session_shutdown` subscriptions. `roam/` is the Pi Roam plugin; see `roam/README.md`.
